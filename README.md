@@ -88,6 +88,39 @@ The build creates a separate manifest for each browser from `src/manifest.json`:
 
 The version number in the file names comes from `src/manifest.json`. Packages are reproducible: building the same source twice gives byte-identical files.
 
+## Testing
+
+```sh
+npm test            # build, then static checks on the source and both packages
+npm run test:e2e    # end-to-end test of the Chrome build in headless Chromium (~45 s)
+```
+
+The end-to-end test needs a Chromium that still accepts `--load-extension`, such as Chromium or Chrome for Testing. Branded Google Chrome 137 and later doesn't. Set `CHROME_PATH` to choose the browser binary.
+
+## Releases
+
+The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push to `main`, on pull requests and on version tags. It does the following:
+
+1. builds both packages and runs the static checks,
+2. runs the end-to-end test in Chrome for Testing,
+3. lints the Firefox build with `web-ext lint`,
+4. uploads the `.zip` and `.xpi` as workflow artifacts.
+
+If the commit is tagged `vX.Y.Z` and every step passes, the workflow also publishes a GitHub release with both packages attached.
+
+To release:
+
+1. Set the same version in `src/manifest.json` and `package.json`.
+2. Commit the change.
+3. Tag and push:
+
+   ```sh
+   git tag v1.0.1
+   git push origin main v1.0.1
+   ```
+
+The tag must match the manifest version, or the workflow fails before building.
+
 ## Project layout
 
 ```
@@ -100,6 +133,8 @@ src/
   offscreen.html/js Chrome-only document that plays the sound
   icons/
 build.mjs           build and packaging script
+test/               static checks and end-to-end test
+.github/workflows/  CI and release workflow
 LICENSE             GNU GPL v3
 ```
 

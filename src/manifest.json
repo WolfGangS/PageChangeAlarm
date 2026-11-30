@@ -1,13 +1,25 @@
 {
   "manifest_version": 3,
   "name": "Page Change Alarm",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Watch an element on a page, refresh on an interval, and sound an alarm when its text changes.",
-  "permissions": ["tabs", "scripting", "storage", "alarms", "notifications", "offscreen"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms",
+    "notifications",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "background.js",
-    "scripts": ["sound.js", "background.js"]
+    "scripts": [
+      "sound.js",
+      "background.js"
+    ]
   },
   "action": {
     "default_title": "Page Change Alarm",
@@ -28,7 +40,12 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "page-change-alarm@local",
-      "strict_min_version": "128.0"
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   }
 }
