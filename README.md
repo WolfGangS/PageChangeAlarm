@@ -108,18 +108,21 @@ The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push to `
 
 If the commit is tagged `vX.Y.Z` and every step passes, the workflow also publishes a GitHub release with both packages attached.
 
-To release:
+To release, tag the commit and push the tag:
 
-1. Set the same version in `src/manifest.json` and `package.json`.
-2. Commit the change.
-3. Tag and push:
+```sh
+git push origin main
+git tag v1.0.1
+git push origin v1.0.1
+```
 
-   ```sh
-   git tag v1.0.1
-   git push origin main v1.0.1
-   ```
+The tag sets the release version. Before building, the workflow writes the tag's version (without the `v`) into `src/manifest.json` and `package.json`, so the packages always carry the tag's version even if the files in the repository weren't updated. Push the tag separately from the branch. GitHub sometimes doesn't start a tag run when both are pushed together.
 
-The tag must match the manifest version, or the workflow fails before building.
+To keep the repository files in sync, update them before tagging:
+
+```sh
+npm run set-version 1.0.1    # or: node scripts/set-version.mjs 1.0.1
+```
 
 ## Project layout
 
@@ -134,6 +137,7 @@ src/
   icons/
 build.mjs           build and packaging script
 test/               static checks and end-to-end test
+scripts/            set-version.mjs (used by the release workflow)
 .github/workflows/  CI and release workflow
 LICENSE             GNU GPL v3
 ```

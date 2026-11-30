@@ -22,14 +22,16 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check tag matches manifest version
+      # The git tag decides the release version: write it into the manifest
+      # (and package.json) before anything is built or packaged.
+      - name: Set version from tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          version=$(node -p "require('./src/manifest.json').version")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match src/manifest.json version $version"
-            exit 1
+          current=$(node -p "require('./src/manifest.json').version")
+          if [ "v$current" != "$GITHUB_REF_NAME" ]; then
+            echo "::notice::Manifest version $current replaced by tag $GITHUB_REF_NAME"
           fi
+          node scripts/set-version.mjs "$GITHUB_REF_NAME"
 
       - name: Build & static checks
         run: npm test
