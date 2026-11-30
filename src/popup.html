@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Page Change Alarm</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="" width="20" height="20">
+    <h1>Page Change Alarm</h1>
+    <span id="status" class="pill idle">Idle</span>
+  </header>
+
+  <section id="unsupported" class="notice" hidden></section>
+
+  <section id="permission" class="notice" hidden>
+    The extension needs access to websites to read and refresh pages.
+    <button id="grant" type="button" class="primary">Grant access</button>
+  </section>
+
+  <section id="alarm" class="alarm" hidden>
+    <div class="alarm-title">🔔 <span id="alarmReason">Content changed</span></div>
+    <div id="diff" class="diff"></div>
+    <button id="dismiss" type="button" class="danger">Dismiss alarm</button>
+  </section>
+
+  <main id="form">
+    <label for="selector">Element to watch</label>
+    <div class="row">
+      <input id="selector" type="text" placeholder="CSS selector, e.g. #price" spellcheck="false" autocomplete="off">
+      <button id="pick" type="button" title="Click an element on the page">Pick</button>
+    </div>
+    <div class="row small">
+      <button id="test" type="button" class="link">Test selector</button>
+      <span id="testResult" class="muted"></span>
+    </div>
+    <div id="preview" class="preview" hidden></div>
+
+    <label for="interval">Refresh every</label>
+    <div class="row">
+      <input id="interval" type="number" min="1" step="1" value="60">
+      <select id="unit">
+        <option value="1">seconds</option>
+        <option value="60">minutes</option>
+        <option value="3600">hours</option>
+      </select>
+    </div>
+    <div id="intervalHint" class="muted small">Minimum 15 seconds.</div>
+
+    <div id="error" class="error" hidden></div>
+
+    <div class="actions">
+      <button id="go" type="button" class="primary">Go</button>
+      <button id="stop" type="button" class="danger" hidden>Stop</button>
+    </div>
+
+    <div id="info" class="muted small"></div>
+  </main>
+
+  <section id="others" hidden>
+    <h2>Other watched tabs</h2>
+    <ul id="othersList"></ul>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

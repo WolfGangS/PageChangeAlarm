@@ -1,0 +1,116 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+:root {
+  --bg: #ffffff;
+  --fg: #111827;
+  --muted: #6b7280;
+  --border: #d1d5db;
+  --field: #f9fafb;
+  --accent: #d97706;
+  --accent-fg: #ffffff;
+  --danger: #dc2626;
+  --ok: #16a34a;
+  --alarm-bg: #fef2f2;
+  --alarm-border: #fecaca;
+  --mark: #fde68a;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1f2937;
+    --fg: #f3f4f6;
+    --muted: #9ca3af;
+    --border: #4b5563;
+    --field: #111827;
+    --accent: #f59e0b;
+    --accent-fg: #111827;
+    --alarm-bg: #3b1414;
+    --alarm-border: #7f1d1d;
+    --mark: #92400e;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  width: 360px;
+  padding: 12px 14px 14px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+h1 { font-size: 14px; margin: 0; flex: 1; }
+h2 { font-size: 12px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+
+.pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
+.pill.running { color: #fff; background: var(--ok); border-color: var(--ok); }
+.pill.alarm { color: #fff; background: var(--danger); border-color: var(--danger); }
+
+label { display: block; font-weight: 600; margin: 10px 0 4px; }
+.row { display: flex; gap: 6px; align-items: center; }
+.small { font-size: 12px; }
+.muted { color: var(--muted); }
+.row.small { margin-top: 4px; }
+
+input, select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-width: 0;
+}
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+#selector { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
+#interval { width: 90px; }
+input:disabled, select:disabled { opacity: .6; }
+
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--field);
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover:not(:disabled) { filter: brightness(.95); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 500; text-decoration: underline; }
+
+.actions { display: flex; gap: 8px; margin-top: 14px; }
+.actions button { flex: 1; padding: 8px; font-size: 14px; }
+
+.preview, .diff {
+  margin-top: 6px;
+  max-height: 90px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--field);
+  border: 1px solid var(--border);
+  font: 11px/1.4 ui-monospace, monospace;
+  word-break: break-word;
+}
+.diff div + div { margin-top: 6px; }
+.diff b { font-weight: 600; color: var(--muted); }
+mark { background: var(--mark); color: inherit; }
+
+.error { margin-top: 10px; color: var(--danger); font-weight: 500; }
+#info { margin-top: 10px; }
+
+.notice { padding: 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--field); margin-bottom: 10px; }
+.notice button { display: block; margin-top: 8px; }
+
+.alarm { padding: 10px; border-radius: 6px; background: var(--alarm-bg); border: 1px solid var(--alarm-border); margin-bottom: 6px; }
+.alarm-title { font-weight: 700; color: var(--danger); }
+.alarm button { width: 100%; margin-top: 8px; padding: 8px; font-size: 14px; }
+
+#othersList { list-style: none; margin: 0; padding: 0; }
+#othersList li { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+#othersList a { flex: 1; color: var(--fg); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+#othersList a:hover { text-decoration: underline; }
