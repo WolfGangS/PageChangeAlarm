@@ -63,7 +63,7 @@ input, select {
 }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 #selector { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
-#interval { width: 90px; }
+#interval, #checkDelay { width: 90px; }
 input:disabled, select:disabled { opacity: .6; }
 
 button {
@@ -99,6 +99,12 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); fon
 .diff div + div { margin-top: 6px; }
 .diff b { font-weight: 600; color: var(--muted); }
 mark { background: var(--mark); color: inherit; }
+
+details { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
+summary { cursor: pointer; font-weight: 600; color: var(--muted); user-select: none; }
+summary:hover { color: var(--fg); }
+details[open] summary { margin-bottom: 2px; }
+details label { margin-top: 8px; }
 
 .error { margin-top: 10px; color: var(--danger); font-weight: 500; }
 #info { margin-top: 10px; }

@@ -49,6 +49,16 @@
     </div>
     <div id="intervalHint" class="muted small">Minimum 15 seconds.</div>
 
+    <details id="advanced">
+      <summary>Advanced</summary>
+      <label for="checkDelay">Check delay after page load</label>
+      <div class="row">
+        <input id="checkDelay" type="number" min="0" max="300" step="1" value="1">
+        <span class="muted">seconds</span>
+      </div>
+      <div id="checkDelayHint" class="muted small">Wait this long after each refresh before comparing, for pages that fill in their content late. 0 = check as soon as the element appears.</div>
+    </details>
+
     <div id="error" class="error" hidden></div>
 
     <div class="actions">

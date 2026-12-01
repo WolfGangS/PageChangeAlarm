@@ -4,6 +4,8 @@ const $ = (id) => document.getElementById(id);
 
 let tabId = null;
 let minInterval = 15;
+let maxCheckDelay = 300;
+let defaultCheckDelay = 1;
 let lastState = null;
 let initialized = false;
 
@@ -11,6 +13,11 @@ const send = (msg) => api.runtime.sendMessage({ tabId, ...msg });
 
 function intervalSec() {
   return Math.round(Number($("interval").value) * Number($("unit").value));
+}
+
+function checkDelaySec() {
+  const v = $("checkDelay").value.trim();
+  return v === "" ? defaultCheckDelay : Math.round(Number(v));
 }
 
 function setIntervalFields(sec) {
@@ -75,11 +82,17 @@ function renderDiff(before, after) {
 function render(res) {
   const st = res.state;
   minInterval = res.minInterval ?? 15;
+  maxCheckDelay = res.maxCheckDelay ?? 300;
+  defaultCheckDelay = res.defaultCheckDelay ?? 1;
   $("intervalHint").textContent = `Minimum ${minInterval} seconds.`;
 
   if (!initialized) {
     $("selector").value = st.selector || "";
     setIntervalFields(st.intervalSec || 60);
+    const delay = st.checkDelaySec ?? defaultCheckDelay;
+    $("checkDelay").value = String(delay);
+    // Collapsed by default, but don't hide a setting that was changed.
+    $("advanced").open = delay !== defaultCheckDelay;
     initialized = true;
   } else if (document.activeElement !== $("selector") && st.selector !== $("selector").value && st.status !== "idle") {
     $("selector").value = st.selector;
@@ -94,7 +107,7 @@ function render(res) {
   $("go").hidden = running;
   $("go").textContent = alarming ? "Dismiss & restart" : "Go";
   $("stop").hidden = !running;
-  for (const id of ["selector", "pick", "interval", "unit", "test"]) $(id).disabled = running;
+  for (const id of ["selector", "pick", "interval", "unit", "checkDelay", "test"]) $(id).disabled = running;
 
   $("alarm").hidden = !alarming;
   if (alarming) {
@@ -105,7 +118,8 @@ function render(res) {
   const info = [];
   if (running) {
     info.push(`Check #${st.checks} — last ${ago(st.lastCheck)}`);
-    if (st.nextAt) info.push(`next refresh in ${inSec(st.nextAt)}`);
+    if (st.checkAt) info.push(`page loaded, checking in ${inSec(st.checkAt)}`);
+    else if (st.nextAt) info.push(`next refresh in ${inSec(st.nextAt)}`);
   } else if (alarming) {
     info.push(`Changed ${ago(st.alarmAt)} after ${st.checks} check${st.checks === 1 ? "" : "s"}. Dismiss to stop the sound; your settings are kept.`);
   }
@@ -144,7 +158,7 @@ async function refresh() {
 let saveTimer = null;
 function saveConfig() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => send({ type: "setConfig", selector: $("selector").value.trim(), intervalSec: intervalSec() }), 200);
+  saveTimer = setTimeout(() => send({ type: "setConfig", selector: $("selector").value.trim(), intervalSec: intervalSec(), checkDelaySec: checkDelaySec() }), 200);
 }
 
 async function test() {
@@ -174,8 +188,14 @@ async function go() {
     showError(`The refresh interval must be at least ${minInterval} seconds.`);
     return;
   }
+  const delay = checkDelaySec();
+  if (!Number.isFinite(delay) || delay < 0 || delay > maxCheckDelay) {
+    $("advanced").open = true;
+    showError(`The check delay must be between 0 and ${maxCheckDelay} seconds.`);
+    return;
+  }
   $("go").disabled = true;
-  const r = await send({ type: "start", selector: $("selector").value.trim(), intervalSec: sec });
+  const r = await send({ type: "start", selector: $("selector").value.trim(), intervalSec: sec, checkDelaySec: delay });
   $("go").disabled = false;
   if (r?.error) showError(r.error);
   await refresh();
@@ -204,6 +224,7 @@ async function init() {
   $("selector").addEventListener("input", saveConfig);
   $("interval").addEventListener("input", saveConfig);
   $("unit").addEventListener("change", saveConfig);
+  $("checkDelay").addEventListener("input", saveConfig);
   $("selector").addEventListener("keydown", (e) => e.key === "Enter" && go());
   $("test").addEventListener("click", test);
   $("pick").addEventListener("click", async () => {

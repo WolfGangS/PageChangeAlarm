@@ -31,34 +31,8 @@
   let current = null;
   const narrowStack = [];
 
-  function cssPath(el) {
-    const esc = CSS.escape;
-    const unique = (s) => {
-      try {
-        return document.querySelectorAll(s).length === 1;
-      } catch {
-        return false;
-      }
-    };
-    if (el.id && unique("#" + esc(el.id))) return "#" + esc(el.id);
-    const parts = [];
-    let node = el;
-    while (node && node.nodeType === 1 && node !== document.documentElement) {
-      if (node !== el && node.id && unique("#" + esc(node.id))) {
-        parts.unshift("#" + esc(node.id));
-        break;
-      }
-      let part = esc(node.localName);
-      const parent = node.parentElement;
-      if (parent && node !== document.body) {
-        const same = Array.from(parent.children).filter((c) => c.localName === node.localName);
-        if (same.length > 1) part += `:nth-of-type(${same.indexOf(node) + 1})`;
-      }
-      parts.unshift(part);
-      node = parent;
-    }
-    return parts.join(" > ");
-  }
+  const dom = window.__pcaDom; // from dom.js, injected just before this file
+  const cssPath = (el) => dom.selectorFor(el);
 
   function draw() {
     if (!current) {
@@ -74,7 +48,7 @@
       width: r.width + "px",
       height: r.height + "px",
     });
-    const text = (current.innerText || "").replace(/\s+/g, " ").trim();
+    const text = dom.textOf(current).replace(/\s+/g, " ").trim();
     info.textContent = cssPath(current) + (text ? `  —  "${text.slice(0, 80)}${text.length > 80 ? "…" : ""}"` : "");
   }
 
@@ -92,13 +66,13 @@
   };
 
   function onMove(e) {
-    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const el = dom.elementFromPoint(e.clientX, e.clientY);
     if (el && el !== current) setCurrent(el);
   }
 
   function onClick(e) {
     swallow(e);
-    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const el = dom.elementFromPoint(e.clientX, e.clientY);
     if (el && !narrowStack.length) current = el;
     pick();
   }
@@ -107,10 +81,10 @@
     if (e.key === "Escape") {
       swallow(e);
       cancel();
-    } else if (e.key === "ArrowUp" && current?.parentElement && current.parentElement !== document.documentElement) {
+    } else if (e.key === "ArrowUp" && current && dom.parentOf(current) && dom.parentOf(current) !== document.documentElement) {
       swallow(e);
       narrowStack.push(current);
-      setCurrent(current.parentElement, true);
+      setCurrent(dom.parentOf(current), true);
     } else if (e.key === "ArrowDown" && narrowStack.length) {
       swallow(e);
       setCurrent(narrowStack.pop(), true);

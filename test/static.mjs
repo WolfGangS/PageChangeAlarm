@@ -48,9 +48,10 @@ check("files referenced by HTML exist", () => {
 });
 check("files injected by background.js exist", () => {
   const bg = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
-  for (const [, ref] of bg.matchAll(/(?:files:\s*\[|url:\s*|getURL\()"([^"]+)"/g)) {
-    assert(fs.existsSync(path.join(SRC, ref)), `background.js references missing ${ref}`);
-  }
+  const refs = [...bg.matchAll(/(?:url:\s*|getURL\()"([^"]+)"/g)].map((m) => m[1]);
+  for (const [, list] of bg.matchAll(/files:\s*\[([^\]]*)\]/g)) refs.push(...[...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+  assert(refs.includes("dom.js") && refs.includes("picker.js"), `expected dom.js and picker.js among ${refs}`);
+  for (const ref of refs) assert(fs.existsSync(path.join(SRC, ref)), `background.js references missing ${ref}`);
 });
 
 function checkBuild(name, pkgExt, expect) {

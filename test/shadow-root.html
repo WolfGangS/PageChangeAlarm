@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shadow DOM Clock Sandbox</title>
+    <style>
+      /* Global styles (the shadow DOM is protected from these!) */
+      body {
+        background-color: #121212;
+        color: #ffffff;
+        font-family: sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        margin: 0;
+      }
+      h1 {
+        color: #f0f0f0;
+        margin-bottom: 5px;
+      }
+      /* This global rule will NOT turn our clock text red 
+         because of shadow boundary scoping rules. */
+      p {
+        color: #ff3b30;
+        margin-bottom: 30px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Shadow DOM Clock Sandbox</h1>
+    <p>The text color of this paragraph is globally styled red.</p>
+
+    <!-- Our Shadow Host -->
+    <shadow-clock></shadow-clock>
+
+    <script>
+      class ShadowClock extends HTMLElement {
+        constructor() {
+          super();
+
+          // 1. Create and attach the open shadow root
+          const shadow = this.attachShadow({ mode: "open" });
+
+          // 2. Create internal element structure
+          const container = document.createElement("div");
+          container.className = "clock-container";
+
+          const timeDisplay = document.createElement("div");
+          timeDisplay.className = "clock-time";
+
+          const label = document.createElement("p");
+          label.className = "clock-label";
+          label.textContent = "Shadow DOM Clock";
+
+          // 3. Write scoped CSS rules specifically for our shadow elements
+          const style = document.createElement("style");
+          style.textContent = `
+            .clock-container {
+              background: #1e1e1e;
+              border: 2px solid #00ffcc;
+              border-radius: 12px;
+              padding: 20px 40px;
+              box-shadow: 0 0 20px rgba(0, 255, 204, 0.3);
+              font-family: monospace;
+              text-align: center;
+              display: inline-block;
+            }
+            .clock-time {
+              font-size: 3.5rem;
+              color: #00ffcc;
+              font-weight: bold;
+              letter-spacing: 2px;
+            }
+            /* Notice how this 'p' does not turn red! */
+            .clock-label {
+              margin: 8px 0 0 0;
+              color: #888888;
+              font-size: 0.8rem;
+              text-transform: uppercase;
+              letter-spacing: 1.5px;
+            }
+          `;
+
+          // 4. Assemble the Shadow DOM tree
+          container.appendChild(timeDisplay);
+          container.appendChild(label);
+          shadow.appendChild(style);
+          shadow.appendChild(container);
+
+          // Keep a reference to the display to update later
+          this._timeDisplay = timeDisplay;
+        }
+
+        // Runs when element is appended to DOM
+        connectedCallback() {
+          this.updateClock();
+          this._timer = setInterval(() => this.updateClock(), 1000);
+        }
+
+        // Cleanup interval if element is destroyed
+        disconnectedCallback() {
+          clearInterval(this._timer);
+        }
+
+        updateClock() {
+          const now = new Date();
+          const hours = String(now.getHours()).padStart(2, "0");
+          const minutes = String(now.getMinutes()).padStart(2, "0");
+          this._timeDisplay.textContent = `${hours}:${minutes}`;
+        }
+      }
+
+      // Register the custom element
+      customElements.define("shadow-clock", ShadowClock);
+    </script>
+  </body>
+</html>

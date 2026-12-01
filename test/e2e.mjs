@@ -7,7 +7,7 @@
 //
 // Needs a Chromium that still allows --load-extension (Chromium or Chrome for
 // Testing; branded Google Chrome 137+ does not). Set CHROME_PATH to choose it.
-// Run after `node build.mjs`. Takes about 45 seconds.
+// Run after `node build.mjs`. Takes about 90 seconds.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -42,13 +42,29 @@ function check(name, cond, detail = "") {
 
 // --- test page -------------------------------------------------------------
 let content = "In stock: 5 items";
+let price = "$10";
 let loads = 0;
 const server = http.createServer((req, res) => {
   if (req.url === "/") loads++;
   res.setHeader("content-type", "text/html");
   res.end(
     `<!doctype html><title>Shop</title><h1>Shop</h1>` +
-      `<div id="x"><span>${content}</span></div><p id="t">${Date.now()}</p>`
+      `<div id="x"><span>${content}</span></div><p id="t">${Date.now()}</p>` +
+      // Shadow DOM: open root (with hidden text), closed root, and a slot.
+      // Content that only appears 2.5 s after load (for the check delay).
+      `<div id="late">Loading</div><script>setTimeout(() => { document.getElementById("late").textContent = "Ready" }, 2500)</script>` +
+      `<price-box id="pb"></price-box><closed-box></closed-box><slot-host><em>Slotted A</em></slot-host>` +
+      `<script>
+        customElements.define("price-box", class extends HTMLElement { constructor() { super();
+          this.attachShadow({ mode: "open" }).innerHTML =
+            '<style>div{padding:4px}</style><div><span>Price: ${price}</span><span hidden>secret</span></div>'; } });
+        customElements.define("closed-box", class extends HTMLElement { constructor() { super();
+          window.__closed = this.attachShadow({ mode: "closed" });
+          window.__closed.innerHTML = "<b>Closed one</b>"; } });
+        customElements.define("slot-host", class extends HTMLElement { constructor() { super();
+          this.attachShadow({ mode: "open" }).innerHTML =
+            '<div>Prefix <slot></slot></div><p style="display:none">hidden</p>'; } });
+      </script>`
   );
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -200,6 +216,75 @@ try {
     return s.selector !== "#x" ? s.selector : null;
   }, 3000);
   check("picker produces selector", picked === "#x > span", JSON.stringify(picked));
+
+  console.log("shadow DOM");
+  const testSel = (sel) => sw.evaluate(`handleMessage({type:"test", tabId:${tabId}, selector:${JSON.stringify(sel)}}, {})`);
+  let r = await testSel("#pb");
+  check("host text includes shadow content, not hidden text", r?.text === "price $10", JSON.stringify(r));
+  r = await testSel("closed-box >>> b");
+  check("closed shadow root is readable", r?.text === "closed one", JSON.stringify(r));
+  r = await testSel("slot-host");
+  check("slotted content is read in rendered order", r?.text === "prefix slotted a", JSON.stringify(r));
+  r = await testSel("slot-host >>> nope");
+  check("missing element inside shadow root is not found", r?.found === false, JSON.stringify(r));
+  r = await testSel(">>> b");
+  check("empty >>> part is rejected", !!r?.error, JSON.stringify(r));
+
+  // Pick an element by dispatching pointer events at its on-screen position.
+  const pickAt = async (elementExpr) => {
+    const before = (await state()).selector;
+    await sw.evaluate(`handleMessage({type:"startPicker", tabId:${tabId}}, {})`);
+    await sleep(300);
+    await page.evaluate(`(() => {
+      const r = (${elementExpr}).getBoundingClientRect();
+      const o = { bubbles: true, clientX: r.left + 2, clientY: r.top + 2 };
+      document.dispatchEvent(new MouseEvent("mousemove", o));
+      document.dispatchEvent(new MouseEvent("click", o));
+    })()`);
+    return waitFor(async () => {
+      const s = (await state()).selector;
+      return s !== before ? s : null;
+    }, 3000);
+  };
+  const openSel = await pickAt(`document.querySelector("#pb").shadowRoot.querySelector("span")`);
+  check("picker enters open shadow root", openSel === "#pb >>> div > span:nth-of-type(1)", JSON.stringify(openSel));
+  const closedSel = await pickAt(`window.__closed.querySelector("b")`);
+  check("picker enters closed shadow root", closedSel === "body > closed-box >>> b", JSON.stringify(closedSel));
+  r = await testSel(openSel ?? "");
+  check("picked shadow selector resolves", r?.found && r.count === 1 && r.text === "price $10", JSON.stringify(r));
+
+  const shadowStart = await sw.evaluate(`startMonitoring(${tabId}, ${JSON.stringify(openSel)}, 15)`);
+  check("monitoring inside shadow root starts", shadowStart?.ok === true, JSON.stringify(shadowStart));
+  price = "$12";
+  const shadowAlarm = await waitFor(async () => {
+    const s = await state();
+    return s.status === "alarm" ? s : null;
+  }, 30000);
+  check("change inside shadow root triggers alarm", shadowAlarm?.current === "price $12", JSON.stringify(shadowAlarm?.current));
+  await sw.evaluate(`dismissAlarm(${tabId})`);
+
+  console.log("check delay");
+  r = await sw.evaluate(`startMonitoring(${tabId}, "#late", 15, -1)`);
+  check("negative delay is rejected", !!r?.error, JSON.stringify(r));
+  r = await sw.evaluate(`startMonitoring(${tabId}, "#late", 15, 301)`);
+  check("delay over 300 s is rejected", !!r?.error, JSON.stringify(r));
+  await waitFor(() => page.evaluate(`document.getElementById("late").textContent === "Ready"`), 5000);
+  r = await sw.evaluate(`startMonitoring(${tabId}, "#late", 15, 4)`);
+  check("start with 4 s delay", r?.ok === true && (await state()).checkDelaySec === 4, JSON.stringify(r));
+  const waiting = await waitFor(async () => {
+    const s = await state();
+    return s.checkAt ? s : null;
+  }, 25000, 200);
+  check("after reload, check is postponed", waiting?.status === "running" && waiting.checks === 0, JSON.stringify(waiting));
+  // Without the delay the check would read "Loading" and raise a false alarm.
+  const delayed = await waitFor(async () => {
+    const s = await state();
+    return s.checks >= 1 || s.status !== "running" ? s : null;
+  }, 15000);
+  check("delayed check sees late content (no false alarm)", delayed?.status === "running" && delayed.checks === 1,
+    JSON.stringify({ status: delayed?.status, current: delayed?.current }));
+  check("checkAt cleared after the check", delayed && !delayed.checkAt);
+  await sw.evaluate(`stopMonitoring(${tabId})`);
 } catch (e) {
   failures++;
   console.log(`  FAIL  ${e.message}`);

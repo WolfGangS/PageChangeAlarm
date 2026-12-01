@@ -6,8 +6,9 @@ It's useful for waiting on restocks, ticket drops, appointment slots, status pag
 
 ## Features
 
-- **Pick an element or type a selector:** click an element on the page, or enter any CSS selector.
+- **Pick an element or type a selector:** click an element on the page, or enter any CSS selector. Elements inside shadow DOM (web components), including closed shadow roots, work too.
 - **Refresh interval:** from 15 seconds up to hours.
+- **Check delay:** wait a set time after each refresh before comparing (1 second by default, adjustable under **Advanced**), for pages that fill in their content late.
 - **Text comparison:** compares the visible text of the element and everything inside it, after normalizing it (lowercase, no punctuation, single spaces). Changes to formatting and markup don't trigger the alarm.
 - **Alarm until dismissed:** when the text changes, refreshing stops and a looping alarm plays until you dismiss it. You also get an on-page banner, a flashing tab title and a desktop notification.
 - **Several tabs at once:** each tab has its own selector and interval. The popup always shows the current tab and lists the other watched tabs.
@@ -22,7 +23,9 @@ It's useful for waiting on restocks, ticket drops, appointment slots, status pag
    - While picking, ↑/↓ moves to the parent/child element, Enter selects and Esc cancels.
    - The popup closes while you pick. Click the icon again afterwards. The selector is already filled in.
 3. Optional: click **Test selector** to preview the text that will be watched.
-4. Set the refresh interval (at least 15 seconds) and press **Go**.
+4. Set the refresh interval (at least 15 seconds).
+5. Optional: under **Advanced**, change the **check delay after page load** (0–300 seconds, default 1). See [Dynamic pages](#how-it-works).
+6. Press **Go**.
 
 The icon badge shows **ON** while a tab is being watched and **!** once it has changed.
 
@@ -92,8 +95,11 @@ The version number in the file names comes from `src/manifest.json`. Packages ar
 
 ```sh
 npm test            # build, then static checks on the source and both packages
-npm run test:e2e    # end-to-end test of the Chrome build in headless Chromium (~45 s)
+npm run test:e2e    # end-to-end test of the Chrome build in headless Chromium (~90 s)
+npm run serve:test  # serve the manual test pages in test/ at http://localhost:9000
 ```
+
+`serve:test` serves `test/shadow-root.html` at `http://localhost:9000/`. It's a live clock inside a shadow root, for trying out the picker and shadow DOM support by hand. Use `PORT=<port>` to choose a different port.
 
 The end-to-end test needs a Chromium that still accepts `--load-extension`, such as Chromium or Chrome for Testing. Branded Google Chrome 137 and later doesn't. Set `CHROME_PATH` to choose the browser binary.
 
@@ -132,6 +138,7 @@ src/
   background.js     per-tab state, refresh scheduling, change detection, alarm
   popup.html/js/css toolbar popup UI
   picker.js         element picker injected into the page
+  dom.js            shadow-DOM-aware selector lookup and text reading, injected with the above
   sound.js          WebAudio alarm sound
   offscreen.html/js Chrome-only document that plays the sound
   icons/
@@ -145,15 +152,31 @@ LICENSE             GNU GPL v3
 ## How it works
 
 - **Normalization:** the text of all elements matching the selector, including their children, is converted with Unicode NFKC and lowercased. Punctuation and invisible formatting characters are removed, and whitespace runs are collapsed into single spaces. The result is compared with the text captured when you pressed **Go**.
-- **Dynamic pages:** after each reload, the extension waits up to 10 seconds for the element to appear. It then waits for the text to stop changing for 1 second before comparing. This prevents false alarms on pages that render with JavaScript.
+- **Dynamic pages:** after each reload, the extension first waits for the **check delay** (1 second by default; 0 turns it off). It then waits up to 10 seconds for the element to appear, and for its text to stay unchanged for 1 second, before comparing. That's enough for most pages that render with JavaScript. A delay is for pages that show placeholder text such as "Loading…" for more than a second before the real content arrives; without one, the placeholder would be compared and raise a false alarm. The delay applies only after refreshes. The baseline is taken immediately when you press **Go**, from the page as you see it. The delay timer runs inside the page, like the refresh timer, so it keeps working while the browser suspends the extension's background script.
 - **Element disappears:** if the element is missing on two reloads in a row, that counts as a change.
 - **Storage:** state is kept in `storage.session`, which is memory-only. It survives the background script being suspended, but it is cleared when the browser restarts or the tab closes.
 - **Refresh timing:** the refresh timer runs in the page. A backup `alarms` watchdog reloads the tab if that timer never fires, for example after a network error page or when the browser discards the tab to save memory.
+
+## Shadow DOM
+
+Many sites build parts of the page from web components, whose content is inside a *shadow root* that ordinary CSS selectors can't reach. The extension handles this in three ways:
+
+- **Picking:** the picker looks inside shadow roots, both open and closed, and selects the innermost element under the mouse. ↑ steps out of a shadow root to its host element.
+- **Selectors:** `>>>` steps into an element's shadow root. Each part is a normal CSS selector, matched inside the shadow roots of the elements matched by the part before it:
+
+  ```
+  shop-app >>> #cart > span           span inside shop-app's shadow root
+  a-b >>> c-d >>> .price              .price two shadow roots deep
+  ```
+
+  The picker writes this format for you. A selector without `>>>` works exactly as before.
+- **Text:** if a watched element contains shadow DOM, its text is read as it's rendered: shadow content is included, slotted content appears where its slot is, and hidden elements are skipped. Before, only the element's ordinary child content was read, and changes inside its shadow root were missed.
 
 ## Limitations
 
 - Text that changes on every load, such as clocks, "updated 5 seconds ago" or rotating ads, triggers the alarm immediately. Pick a narrower element.
 - Browser pages such as `chrome://`, `about:` and extension stores can't be watched.
+- Elements inside iframes can't be picked or watched. Shadow DOM is supported; iframes aren't yet.
 - Each reload counts as a normal page view. Be considerate of the sites you watch, and keep the interval reasonable.
 - If the browser blocks autoplay for the alarm sound, you still get the banner, the flashing title and the notification.
 

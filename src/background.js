@@ -8,6 +8,8 @@
 const api = globalThis.browser ?? globalThis.chrome;
 
 const MIN_INTERVAL_SEC = 15;
+const MAX_CHECK_DELAY_SEC = 300;
+const DEFAULT_CHECK_DELAY_SEC = 1;
 const MAX_TEXT = 500_000;
 const WATCHDOG_GRACE_SEC = 45;
 
@@ -17,6 +19,7 @@ function defaultState() {
   return {
     selector: "",
     intervalSec: 60,
+    checkDelaySec: DEFAULT_CHECK_DELAY_SEC, // wait this long after each page load before checking
     status: "idle", // idle | running | alarm
     baseline: null,
     current: null,
@@ -25,6 +28,7 @@ function defaultState() {
     startedAt: null,
     lastCheck: null,
     nextAt: null,
+    checkAt: null,
     alarmAt: null,
     reason: null,
     lastError: null,
@@ -55,8 +59,16 @@ async function exec(tabId, func, args = []) {
   return r?.result;
 }
 
+// Like exec, but first injects dom.js (shadow-DOM-aware selector lookup and
+// text reading, as window.__pcaDom) for functions that need it.
+async function execDom(tabId, func, args = []) {
+  await api.scripting.executeScript({ target: { tabId }, files: ["dom.js"] });
+  return exec(tabId, func, args);
+}
+
 // ---------------------------------------------------------------------------
-// Functions injected into the page (must be self-contained).
+// Functions injected into the page (must be self-contained, apart from
+// window.__pcaDom when run through execDom).
 
 async function pageExtract(selector, opts) {
   const norm = (s) =>
@@ -71,12 +83,12 @@ async function pageExtract(selector, opts) {
   const read = () => {
     let els;
     try {
-      els = document.querySelectorAll(selector);
+      els = window.__pcaDom.queryAll(selector);
     } catch (e) {
       return { error: "Invalid selector: " + e.message };
     }
     if (!els.length) return { found: false };
-    const raw = Array.from(els, (el) => el.innerText ?? el.textContent ?? "").join("\n");
+    const raw = els.map((el) => window.__pcaDom.textOf(el)).join("\n");
     return { found: true, count: els.length, text: norm(raw) };
   };
 
@@ -113,9 +125,24 @@ function pageScheduleReload(ms) {
   }, ms);
 }
 
+// After a page load, wait the configured delay in the page, then ask the
+// background to check. (The page keeps the timer, so the background can be
+// suspended meanwhile.)
+function pageScheduleCheck(ms) {
+  const api = globalThis.browser ?? globalThis.chrome;
+  clearTimeout(window.__pcaCheckTimer);
+  window.__pcaCheckTimer = setTimeout(() => {
+    try {
+      Promise.resolve(api.runtime.sendMessage({ type: "checkDue" })).catch(() => {});
+    } catch {}
+  }, ms);
+}
+
 function pageCancelReload() {
   clearTimeout(window.__pcaReloadTimer);
+  clearTimeout(window.__pcaCheckTimer);
   window.__pcaReloadTimer = null;
+  window.__pcaCheckTimer = null;
 }
 
 function pageShowAlarm(reason, selector) {
@@ -150,7 +177,7 @@ function pageShowAlarm(reason, selector) {
   (document.body || document.documentElement).appendChild(host);
 
   try {
-    const el = selector && document.querySelector(selector);
+    const el = selector && window.__pcaDom?.queryAll(selector)[0];
     if (el) {
       window.__pcaOutlined = { el, outline: el.style.outline };
       el.style.outline = "3px solid #dc2626";
@@ -270,6 +297,21 @@ async function stopTimers(tabId) {
   } catch {}
 }
 
+// Called when a watched tab finishes loading: check now, or after the delay.
+async function onPageLoaded(tabId, s) {
+  await setBadge(tabId, "running");
+  const delaySec = s.checkDelaySec || 0;
+  if (!delaySec) return runCheck(tabId);
+  await updateTabState(tabId, { nextAt: null, checkAt: Date.now() + delaySec * 1000 });
+  // Keep the watchdog from reloading the page while we wait.
+  scheduleWatchdog(tabId, delaySec + WATCHDOG_GRACE_SEC);
+  try {
+    await exec(tabId, pageScheduleCheck, [delaySec * 1000]);
+  } catch {
+    return runCheck(tabId); // page not scriptable; runCheck records the error
+  }
+}
+
 const checking = new Set();
 
 async function runCheck(tabId) {
@@ -278,10 +320,11 @@ async function runCheck(tabId) {
   try {
     let s = await getTabState(tabId);
     if (s?.status !== "running") return;
+    if (s.checkAt) s = await updateTabState(tabId, { checkAt: null });
 
     let res;
     try {
-      res = await exec(tabId, pageExtract, [s.selector, { timeoutMs: 10000, settleMs: 1000 }]);
+      res = await execDom(tabId, pageExtract, [s.selector, { timeoutMs: 10000, settleMs: 1000 }]);
     } catch (e) {
       // Page not scriptable right now (e.g. network error page). Retry later.
       await updateTabState(tabId, { lastCheck: Date.now(), lastError: "Could not read the page: " + e.message });
@@ -342,25 +385,28 @@ async function triggerAlarm(tabId, reason, current) {
   });
   await setBadge(tabId, "alarm");
   try {
-    await exec(tabId, pageShowAlarm, [reason, s.selector]);
+    await execDom(tabId, pageShowAlarm, [reason, s.selector]);
   } catch {}
   await syncSound();
   await notify(tabId, reason);
 }
 
-async function startMonitoring(tabId, selector, intervalSec) {
+async function startMonitoring(tabId, selector, intervalSec, checkDelaySec = DEFAULT_CHECK_DELAY_SEC) {
   selector = (selector ?? "").trim();
   intervalSec = Math.round(Number(intervalSec));
+  checkDelaySec = Math.round(Number(checkDelaySec ?? DEFAULT_CHECK_DELAY_SEC));
   if (!selector) return { error: "Enter a CSS selector or pick an element first." };
   if (!Number.isFinite(intervalSec) || intervalSec < MIN_INTERVAL_SEC)
     return { error: `The refresh interval must be at least ${MIN_INTERVAL_SEC} seconds.` };
+  if (!Number.isFinite(checkDelaySec) || checkDelaySec < 0 || checkDelaySec > MAX_CHECK_DELAY_SEC)
+    return { error: `The check delay must be between 0 and ${MAX_CHECK_DELAY_SEC} seconds.` };
 
   const prev = await getTabState(tabId);
   if (prev?.status === "alarm") await dismissAlarm(tabId);
-  await updateTabState(tabId, { selector, intervalSec });
+  await updateTabState(tabId, { selector, intervalSec, checkDelaySec });
   let res;
   try {
-    res = await exec(tabId, pageExtract, [selector, { timeoutMs: 3000, settleMs: 300 }]);
+    res = await execDom(tabId, pageExtract, [selector, { timeoutMs: 3000, settleMs: 300 }]);
   } catch (e) {
     return { error: "This page can't be accessed by the extension: " + e.message };
   }
@@ -375,6 +421,7 @@ async function startMonitoring(tabId, selector, intervalSec) {
     missing: 0,
     startedAt: Date.now(),
     lastCheck: Date.now(),
+    checkAt: null,
     alarmAt: null,
     reason: null,
     lastError: null,
@@ -385,7 +432,7 @@ async function startMonitoring(tabId, selector, intervalSec) {
 
 async function stopMonitoring(tabId) {
   await stopTimers(tabId);
-  await updateTabState(tabId, { status: "idle", nextAt: null, lastError: null });
+  await updateTabState(tabId, { status: "idle", nextAt: null, checkAt: null, lastError: null });
   await setBadge(tabId, "idle");
 }
 
@@ -425,17 +472,20 @@ async function handleMessage(msg, sender) {
         state: { ...defaultState(), ...((await getTabState(tabId)) ?? {}) },
         others: await listOthers(tabId),
         minInterval: MIN_INTERVAL_SEC,
+        maxCheckDelay: MAX_CHECK_DELAY_SEC,
+        defaultCheckDelay: DEFAULT_CHECK_DELAY_SEC,
       };
     case "setConfig": {
       const patch = {};
       if (typeof msg.selector === "string") patch.selector = msg.selector;
       if (msg.intervalSec != null) patch.intervalSec = Number(msg.intervalSec);
+      if (msg.checkDelaySec != null) patch.checkDelaySec = Number(msg.checkDelaySec);
       await updateTabState(tabId, patch);
       return { ok: true };
     }
     case "test": {
       try {
-        const res = await exec(tabId, pageExtract, [msg.selector, { timeoutMs: 1500, settleMs: 0 }]);
+        const res = await execDom(tabId, pageExtract, [msg.selector, { timeoutMs: 1500, settleMs: 0 }]);
         return res ?? { error: "No result" };
       } catch (e) {
         return { error: "This page can't be accessed by the extension: " + e.message };
@@ -443,7 +493,7 @@ async function handleMessage(msg, sender) {
     }
     case "startPicker":
       try {
-        await api.scripting.executeScript({ target: { tabId }, files: ["picker.js"] });
+        await api.scripting.executeScript({ target: { tabId }, files: ["dom.js", "picker.js"] });
         return { ok: true };
       } catch (e) {
         return { error: "This page can't be accessed by the extension: " + e.message };
@@ -455,7 +505,7 @@ async function handleMessage(msg, sender) {
       } catch {}
       return { ok: true };
     case "start":
-      return startMonitoring(tabId, msg.selector, msg.intervalSec);
+      return startMonitoring(tabId, msg.selector, msg.intervalSec, msg.checkDelaySec);
     case "stop":
       await stopMonitoring(tabId);
       return { ok: true };
@@ -470,6 +520,9 @@ async function handleMessage(msg, sender) {
     case "focusTab":
       await api.tabs.update(msg.tabId, { active: true });
       if (msg.windowId != null) await api.windows.update(msg.windowId, { focused: true });
+      return { ok: true };
+    case "checkDue":
+      runCheck(tabId);
       return { ok: true };
     case "keepalive":
       return { ok: true };
@@ -491,13 +544,12 @@ api.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
   const s = await getTabState(tabId);
   if (!s) return;
   if (s.status === "running") {
-    await setBadge(tabId, "running");
-    runCheck(tabId);
+    await onPageLoaded(tabId, s);
   } else if (s.status === "alarm") {
     // Page was reloaded/navigated while alarming: restore the banner.
     await setBadge(tabId, "alarm");
     try {
-      await exec(tabId, pageShowAlarm, [s.reason, s.selector]);
+      await execDom(tabId, pageShowAlarm, [s.reason, s.selector]);
     } catch {}
   }
 });

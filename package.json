@@ -1,6 +1,6 @@
 {
   "name": "page-change-alarm",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Browser extension that refreshes a tab and sounds an alarm when a watched element's text changes.",
   "license": "GPL-3.0-or-later",
@@ -12,6 +12,7 @@
     "clean": "node -e \"require('node:fs').rmSync('build',{recursive:true,force:true})\"",
     "test": "node build.mjs && node test/static.mjs",
     "test:e2e": "node test/e2e.mjs",
-    "set-version": "node scripts/set-version.mjs"
+    "set-version": "node scripts/set-version.mjs",
+    "serve:test": "node scripts/serve-test.mjs"
   }
 }

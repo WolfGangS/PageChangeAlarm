@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Page Change Alarm",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Watch an element on a page, refresh on an interval, and sound an alarm when its text changes.",
   "permissions": [
     "tabs",
