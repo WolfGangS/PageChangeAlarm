@@ -7,7 +7,7 @@
 //
 // Needs a Chromium that still allows --load-extension (Chromium or Chrome for
 // Testing; branded Google Chrome 137+ does not). Set CHROME_PATH to choose it.
-// Run after `node build.mjs`. Takes about 90 seconds.
+// Run after `node build.mjs`. Takes about 2 minutes.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -183,7 +183,7 @@ try {
     return s.status === "alarm" ? s : null;
   }, 25000);
   check("alarm triggers on change", !!alarmed);
-  check("new content recorded", alarmed?.current === "out of stock", JSON.stringify(alarmed?.current));
+  check("new content recorded", alarmed?.current?.[0] === "out of stock", JSON.stringify(alarmed?.current));
   check("sound document running", (await offscreenCount()) === 1);
 
   const pageTarget = (await targets()).find((t) => t.type === "page" && t.url.startsWith(PAGE));
@@ -197,7 +197,7 @@ try {
   await sw.evaluate(`dismissAlarm(${tabId})`);
   const dismissed = await state();
   check("status back to idle", dismissed.status === "idle", dismissed.status);
-  check("settings kept", dismissed.selector === "#x" && dismissed.intervalSec === 15, JSON.stringify(dismissed));
+  check("settings kept", dismissed.selectors?.[0] === "#x" && dismissed.intervalSec === 15, JSON.stringify(dismissed));
   check("sound stopped", (await waitFor(async () => (await offscreenCount()) === 0, 3000)) === true);
   check("banner removed", (await page.evaluate(`!!document.getElementById("__pca_alarm")`)) === false);
 
@@ -213,7 +213,7 @@ try {
   })()`);
   const picked = await waitFor(async () => {
     const s = await state();
-    return s.selector !== "#x" ? s.selector : null;
+    return s.selectors[0] !== "#x" ? s.selectors[0] : null;
   }, 3000);
   check("picker produces selector", picked === "#x > span", JSON.stringify(picked));
 
@@ -231,9 +231,9 @@ try {
   check("empty >>> part is rejected", !!r?.error, JSON.stringify(r));
 
   // Pick an element by dispatching pointer events at its on-screen position.
-  const pickAt = async (elementExpr) => {
-    const before = (await state()).selector;
-    await sw.evaluate(`handleMessage({type:"startPicker", tabId:${tabId}}, {})`);
+  const pickAt = async (elementExpr, index = 0) => {
+    const before = (await state()).selectors?.[index];
+    await sw.evaluate(`handleMessage({type:"startPicker", tabId:${tabId}, index:${index}}, {})`);
     await sleep(300);
     await page.evaluate(`(() => {
       const r = (${elementExpr}).getBoundingClientRect();
@@ -242,7 +242,7 @@ try {
       document.dispatchEvent(new MouseEvent("click", o));
     })()`);
     return waitFor(async () => {
-      const s = (await state()).selector;
+      const s = (await state()).selectors?.[index];
       return s !== before ? s : null;
     }, 3000);
   };
@@ -260,7 +260,7 @@ try {
     const s = await state();
     return s.status === "alarm" ? s : null;
   }, 30000);
-  check("change inside shadow root triggers alarm", shadowAlarm?.current === "price $12", JSON.stringify(shadowAlarm?.current));
+  check("change inside shadow root triggers alarm", shadowAlarm?.current?.[0] === "price $12", JSON.stringify(shadowAlarm?.current));
   await sw.evaluate(`dismissAlarm(${tabId})`);
 
   console.log("check delay");
@@ -285,6 +285,37 @@ try {
     JSON.stringify({ status: delayed?.status, current: delayed?.current }));
   check("checkAt cleared after the check", delayed && !delayed.checkAt);
   await sw.evaluate(`stopMonitoring(${tabId})`);
+
+  console.log("multiple elements");
+  const p0 = await pickAt(`document.querySelector("#x span")`, 0);
+  const p1 = await pickAt(`document.querySelector("#pb").shadowRoot.querySelector("span")`, 1);
+  const afterPicks = await state();
+  check("each pick fills its own row", p0 === "#x > span" && p1 === "#pb >>> div > span:nth-of-type(1)" &&
+    afterPicks.selectors.length === 2, JSON.stringify(afterPicks.selectors));
+  r = await sw.evaluate(`startMonitoring(${tabId}, ["#x", "#pb", "#nope"], 15)`);
+  check("missing element is reported by number", r?.index === 2 && /^Element 3:/.test(r.error ?? ""), JSON.stringify(r));
+  r = await sw.evaluate(`startMonitoring(${tabId}, ["#x", "", "${p1}", "slot-host"], 15)`);
+  const multi = await state();
+  check("start with 3 elements (blank row dropped)", r?.ok === true && multi.selectors.length === 3 && multi.baseline.length === 3,
+    JSON.stringify({ r, selectors: multi.selectors }));
+  content = "Back in stock";
+  price = "$9";
+  const multiAlarm = await waitFor(async () => {
+    const s = await state();
+    return s.status === "alarm" ? s : null;
+  }, 30000);
+  check("changed elements are listed", JSON.stringify(multiAlarm?.changed) === "[0,1]", JSON.stringify(multiAlarm?.changed));
+  check("alarm reason names them", multiAlarm?.reason === "Elements 1 and 2 changed.", JSON.stringify(multiAlarm?.reason));
+  check("unchanged element is not flagged", multiAlarm?.current?.[2] === multiAlarm?.baseline?.[2] && multiAlarm?.current?.[2] === "prefix slotted a",
+    JSON.stringify(multiAlarm?.current));
+  const outlines = () => page.evaluate(`JSON.stringify([
+    document.querySelector("#x").style.outline,
+    document.querySelector("#pb").shadowRoot.querySelector("span").style.outline,
+    document.querySelector("slot-host").style.outline])`).then(JSON.parse);
+  const o = await waitFor(async () => { const v = await outlines(); return v[0] ? v : null; }, 5000);
+  check("both changed elements are highlighted, the other is not", !!o && /solid/.test(o[0]) && /solid/.test(o[1]) && o[2] === "", JSON.stringify(o));
+  await sw.evaluate(`dismissAlarm(${tabId})`);
+  check("highlights removed on dismiss", JSON.stringify(await outlines()) === JSON.stringify(["", "", ""]), JSON.stringify(await outlines()));
 } catch (e) {
   failures++;
   console.log(`  FAIL  ${e.message}`);

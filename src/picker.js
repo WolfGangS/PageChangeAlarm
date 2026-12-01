@@ -129,7 +129,7 @@
     const selector = cssPath(current);
     cleanup();
     try {
-      Promise.resolve(api.runtime.sendMessage({ type: "picked", selector })).catch(() => {});
+      Promise.resolve(api.runtime.sendMessage({ type: "picked", selector, index: window.__pcaPickIndex ?? 0 })).catch(() => {});
     } catch {}
     toast("Element selected. Click the Page Change Alarm icon to start watching.");
   }

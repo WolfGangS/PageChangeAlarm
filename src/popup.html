@@ -27,16 +27,29 @@
   </section>
 
   <main id="form">
-    <label for="selector">Element to watch</label>
-    <div class="row">
-      <input id="selector" type="text" placeholder="CSS selector, e.g. #price" spellcheck="false" autocomplete="off">
-      <button id="pick" type="button" title="Click an element on the page">Pick</button>
-    </div>
-    <div class="row small">
-      <button id="test" type="button" class="link">Test selector</button>
-      <span id="testResult" class="muted"></span>
-    </div>
-    <div id="preview" class="preview" hidden></div>
+    <div id="watchList"></div>
+    <button id="add" type="button" class="add" title="Watch another element on this page">
+      <span class="plus" aria-hidden="true">+</span> Add element
+    </button>
+
+    <template id="watchTpl">
+      <div class="watch">
+        <div class="watch-head">
+          <label class="watch-label">Element to watch</label>
+          <span class="tag" hidden>Changed</span>
+          <button type="button" class="icon remove" title="Remove this element" aria-label="Remove this element">×</button>
+        </div>
+        <div class="row">
+          <input class="sel" type="text" placeholder="CSS selector, e.g. #price" spellcheck="false" autocomplete="off">
+          <button type="button" class="pick" title="Click an element on the page">Pick</button>
+        </div>
+        <div class="row small">
+          <button type="button" class="link test">Test selector</button>
+          <span class="test-result muted"></span>
+        </div>
+        <div class="preview" hidden></div>
+      </div>
+    </template>
 
     <label for="interval">Refresh every</label>
     <div class="row">

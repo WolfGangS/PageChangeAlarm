@@ -62,7 +62,7 @@ input, select {
   min-width: 0;
 }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-#selector { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
+.sel { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
 #interval, #checkDelay { width: 90px; }
 input:disabled, select:disabled { opacity: .6; }
 
@@ -82,6 +82,30 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 button.link { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 500; text-decoration: underline; }
 
+/* Watched element rows */
+.watch { padding: 8px 0 10px; border-bottom: 1px solid var(--border); }
+.watch:first-child { padding-top: 0; }
+.watch-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.watch-label { margin: 0; flex: 1; }
+.watch.changed .watch-label { color: var(--danger); }
+.watch.changed .sel { border-color: var(--danger); }
+.watch.invalid .sel { border-color: var(--danger); outline: 2px solid var(--danger); outline-offset: -1px; }
+.tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; color: #fff; background: var(--danger); }
+button.icon {
+  width: 22px; height: 22px; padding: 0; border-radius: 50%;
+  font-size: 15px; line-height: 20px; font-weight: 600; color: var(--muted);
+  background: none; border-color: transparent;
+}
+button.icon:hover:not(:disabled) { color: var(--danger); border-color: var(--border); filter: none; }
+button.add {
+  display: flex; align-items: center; gap: 6px; margin-top: 8px;
+  padding: 4px 10px 4px 4px; border-radius: 999px; font-weight: 500; color: var(--fg);
+}
+.plus {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 15px; line-height: 1;
+}
+
 .actions { display: flex; gap: 8px; margin-top: 14px; }
 .actions button { flex: 1; padding: 8px; font-size: 14px; }
 
@@ -97,6 +121,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); fon
   word-break: break-word;
 }
 .diff div + div { margin-top: 6px; }
+.diff .diff-item + .diff-item { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.diff h3 { margin: 0 0 4px; font: 600 11px system-ui, sans-serif; color: var(--danger); }
+.diff { max-height: 160px; }
 .diff b { font-weight: 600; color: var(--muted); }
 mark { background: var(--mark); color: inherit; }
 
@@ -112,9 +139,9 @@ details label { margin-top: 8px; }
 .notice { padding: 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--field); margin-bottom: 10px; }
 .notice button { display: block; margin-top: 8px; }
 
-.alarm { padding: 10px; border-radius: 6px; background: var(--alarm-bg); border: 1px solid var(--alarm-border); margin-bottom: 6px; }
+#alarm { padding: 10px; border-radius: 6px; background: var(--alarm-bg); border: 1px solid var(--alarm-border); margin-bottom: 6px; }
 .alarm-title { font-weight: 700; color: var(--danger); }
-.alarm button { width: 100%; margin-top: 8px; padding: 8px; font-size: 14px; }
+#alarm button { width: 100%; margin-top: 8px; padding: 8px; font-size: 14px; }
 
 #othersList { list-style: none; margin: 0; padding: 0; }
 #othersList li { display: flex; align-items: center; gap: 6px; padding: 4px 0; }

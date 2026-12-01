@@ -11,20 +11,22 @@ const MIN_INTERVAL_SEC = 15;
 const MAX_CHECK_DELAY_SEC = 300;
 const DEFAULT_CHECK_DELAY_SEC = 1;
 const MAX_TEXT = 500_000;
+const MAX_SELECTORS = 20;
 const WATCHDOG_GRACE_SEC = 45;
 
 const key = (tabId) => `tab:${tabId}`;
 
 function defaultState() {
   return {
-    selector: "",
+    selectors: [], // one CSS selector (">>>" for shadow roots) per watched element
     intervalSec: 60,
     checkDelaySec: DEFAULT_CHECK_DELAY_SEC, // wait this long after each page load before checking
     status: "idle", // idle | running | alarm
-    baseline: null,
-    current: null,
+    baseline: null, // normalized text per selector, captured at Go
+    current: null, // normalized text per selector at the alarm
+    changed: [], // indexes of the selectors that differ (or disappeared)
     checks: 0,
-    missing: 0,
+    missing: [], // consecutive loads each selector was not found
     startedAt: null,
     lastCheck: null,
     nextAt: null,
@@ -70,7 +72,8 @@ async function execDom(tabId, func, args = []) {
 // Functions injected into the page (must be self-contained, apart from
 // window.__pcaDom when run through execDom).
 
-async function pageExtract(selector, opts) {
+// Reads every selector; returns { results: [{ found, count, text } | { error }] }.
+async function pageExtract(selectors, opts) {
   const norm = (s) =>
     s
       .normalize("NFKC")
@@ -80,7 +83,7 @@ async function pageExtract(selector, opts) {
       .replace(/\s+/gu, " ") // whitespace runs (incl. newlines, nbsp)
       .trim();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const read = () => {
+  const readOne = (selector) => {
     let els;
     try {
       els = window.__pcaDom.queryAll(selector);
@@ -91,28 +94,29 @@ async function pageExtract(selector, opts) {
     const raw = els.map((el) => window.__pcaDom.textOf(el)).join("\n");
     return { found: true, count: els.length, text: norm(raw) };
   };
+  const readAll = () => selectors.map(readOne);
+  const key = (rs) => JSON.stringify(rs.map((r) => (r.found ? r.text : null)));
 
   const deadline = Date.now() + opts.timeoutMs;
-  let r = read();
-  if (r.error) return r;
-  // Wait for the element to appear (pages that render with JS).
-  while (!r.found && Date.now() < deadline) {
+  let r = readAll();
+  if (r.some((x) => x.error)) return { results: r };
+  // Wait for the elements to appear (pages that render with JS).
+  while (r.some((x) => !x.found) && Date.now() < deadline) {
     await sleep(250);
-    r = read();
+    r = readAll();
   }
-  if (!r.found) return r;
-  // Wait until the text stops changing for settleMs (progressive rendering).
+  if (r.every((x) => !x.found)) return { results: r };
+  // Wait until the texts stop changing for settleMs (progressive rendering).
   let stableSince = Date.now();
   while (Date.now() < deadline && Date.now() - stableSince < opts.settleMs) {
     await sleep(200);
-    const n = read();
-    if (!n.found) break;
-    if (n.text !== r.text) {
+    const n = readAll();
+    if (key(n) !== key(r)) {
       r = n;
       stableSince = Date.now();
     }
   }
-  return r;
+  return { results: r };
 }
 
 function pageScheduleReload(ms) {
@@ -145,7 +149,7 @@ function pageCancelReload() {
   window.__pcaCheckTimer = null;
 }
 
-function pageShowAlarm(reason, selector) {
+function pageShowAlarm(reason, selectors) {
   const api = globalThis.browser ?? globalThis.chrome;
   const send = (msg) => {
     try {
@@ -176,14 +180,18 @@ function pageShowAlarm(reason, selector) {
   root.querySelector("button").addEventListener("click", () => send({ type: "dismiss" }));
   (document.body || document.documentElement).appendChild(host);
 
-  try {
-    const el = selector && window.__pcaDom?.queryAll(selector)[0];
-    if (el) {
-      window.__pcaOutlined = { el, outline: el.style.outline };
-      el.style.outline = "3px solid #dc2626";
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  } catch {}
+  // Outline every element that changed; scroll to the first.
+  window.__pcaOutlined = [];
+  for (const selector of selectors ?? []) {
+    try {
+      for (const el of window.__pcaDom?.queryAll(selector) ?? []) {
+        window.__pcaOutlined.push({ el, outline: el.style.outline, offset: el.style.outlineOffset });
+        el.style.outline = "3px solid #dc2626";
+        el.style.outlineOffset = "2px";
+      }
+    } catch {}
+  }
+  window.__pcaOutlined[0]?.el.scrollIntoView({ block: "center", behavior: "smooth" });
 
   window.__pcaOrigTitle = document.title;
   window.__pcaTitleTimer = setInterval(() => {
@@ -201,10 +209,11 @@ function pageHideAlarm() {
   clearInterval(window.__pcaKeepAlive);
   if (window.__pcaOrigTitle != null) document.title = window.__pcaOrigTitle;
   window.__pcaOrigTitle = null;
-  if (window.__pcaOutlined) {
-    window.__pcaOutlined.el.style.outline = window.__pcaOutlined.outline;
-    window.__pcaOutlined = null;
+  for (const o of window.__pcaOutlined ?? []) {
+    o.el.style.outline = o.outline;
+    o.el.style.outlineOffset = o.offset;
   }
+  window.__pcaOutlined = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +333,7 @@ async function runCheck(tabId) {
 
     let res;
     try {
-      res = await execDom(tabId, pageExtract, [s.selector, { timeoutMs: 10000, settleMs: 1000 }]);
+      res = await execDom(tabId, pageExtract, [s.selectors, { timeoutMs: 10000, settleMs: 1000 }]);
     } catch (e) {
       // Page not scriptable right now (e.g. network error page). Retry later.
       await updateTabState(tabId, { lastCheck: Date.now(), lastError: "Could not read the page: " + e.message });
@@ -336,66 +345,100 @@ async function runCheck(tabId) {
     s = await getTabState(tabId); // may have been stopped meanwhile
     if (s?.status !== "running") return;
     const now = Date.now();
+    const results = res?.results;
 
-    if (!res || res.error) {
+    const bad = results ? results.findIndex((r) => r.error) : -1;
+    if (!results || bad >= 0) {
       await stopTimers(tabId);
-      await updateTabState(tabId, { status: "idle", lastError: res?.error ?? "Unknown error" });
+      const err = results ? elementLabel(s.selectors, bad) + results[bad].error : "Unknown error";
+      await updateTabState(tabId, { status: "idle", lastError: err });
       await setBadge(tabId, "idle");
       return;
     }
 
-    if (!res.found) {
-      const missing = s.missing + 1;
-      if (missing >= 2) {
-        await triggerAlarm(tabId, "The watched element is no longer on the page.", "");
-        return;
-      }
-      await updateTabState(tabId, {
-        missing,
-        checks: s.checks + 1,
-        lastCheck: now,
-        lastError: "Element not found on this load; will check once more before alarming.",
-      });
-      await scheduleNext(tabId, s);
+    // Compare each element with its baseline. An element that is missing on
+    // two loads in a row counts as changed.
+    const missing = results.map((r, i) => (r.found ? 0 : (s.missing?.[i] ?? 0) + 1));
+    const current = results.map((r) => (r.found ? r.text.slice(0, MAX_TEXT) : ""));
+    const changed = [];
+    results.forEach((r, i) => {
+      if (r.found ? current[i] !== s.baseline[i] : missing[i] >= 2) changed.push(i);
+    });
+
+    if (changed.length) {
+      await triggerAlarm(tabId, alarmReason(s.selectors, changed, results), current, changed, missing);
       return;
     }
 
-    const text = res.text.slice(0, MAX_TEXT);
-    if (text !== s.baseline) {
-      await triggerAlarm(tabId, "The watched content changed.", text);
-      return;
-    }
-
-    await updateTabState(tabId, { missing: 0, checks: s.checks + 1, lastCheck: now, lastError: null });
+    const notFound = missing.map((m, i) => (m ? i : -1)).filter((i) => i >= 0);
+    await updateTabState(tabId, {
+      missing,
+      checks: s.checks + 1,
+      lastCheck: now,
+      lastError: notFound.length
+        ? `${listLabel(s.selectors, notFound, "Element", "Elements")} not found on this load; will check once more before alarming.`
+        : null,
+    });
     await scheduleNext(tabId, s);
   } finally {
     checking.delete(tabId);
   }
 }
 
-async function triggerAlarm(tabId, reason, current) {
+// "Element 2: " prefix for messages, only when several elements are watched.
+function elementLabel(selectors, i) {
+  return selectors.length > 1 ? `Element ${i + 1}: ` : "";
+}
+
+// "Element 2" / "Elements 1 and 3" / "Elements 1, 2 and 4" ("The element" when only one is watched).
+function listLabel(selectors, idx, one, many) {
+  if (selectors.length === 1) return "The element";
+  const n = idx.map((i) => i + 1);
+  return n.length === 1 ? `${one} ${n[0]}` : `${many} ${n.slice(0, -1).join(", ")} and ${n.at(-1)}`;
+}
+
+function alarmReason(selectors, changed, results) {
+  const differ = changed.filter((i) => results[i].found);
+  const gone = changed.filter((i) => !results[i].found);
+  if (selectors.length === 1)
+    return gone.length ? "The watched element is no longer on the page." : "The watched content changed.";
+  const parts = [];
+  if (differ.length) parts.push(`${listLabel(selectors, differ, "Element", "Elements")} changed`);
+  if (gone.length)
+    parts.push(`${listLabel(selectors, gone, "element", "elements")} ${gone.length === 1 ? "is" : "are"} no longer on the page`);
+  const text = parts.join("; ");
+  return text.charAt(0).toUpperCase() + text.slice(1) + ".";
+}
+
+async function triggerAlarm(tabId, reason, current, changed, missing) {
   await stopTimers(tabId);
   const s = await updateTabState(tabId, {
     status: "alarm",
     reason,
     current,
+    changed,
+    missing,
     alarmAt: Date.now(),
     lastCheck: Date.now(),
     nextAt: null,
   });
   await setBadge(tabId, "alarm");
   try {
-    await execDom(tabId, pageShowAlarm, [reason, s.selector]);
+    await execDom(tabId, pageShowAlarm, [reason, changed.map((i) => s.selectors[i])]);
   } catch {}
   await syncSound();
   await notify(tabId, reason);
 }
 
-async function startMonitoring(tabId, selector, intervalSec, checkDelaySec = DEFAULT_CHECK_DELAY_SEC) {
-  selector = (selector ?? "").trim();
+// selectors: array of CSS selectors (a single string is accepted too). Blank
+// entries are dropped.
+async function startMonitoring(tabId, selectors, intervalSec, checkDelaySec = DEFAULT_CHECK_DELAY_SEC) {
+  if (typeof selectors === "string") selectors = [selectors];
+  selectors = (Array.isArray(selectors) ? selectors : []).map((x) => String(x ?? "").trim()).filter(Boolean);
   intervalSec = Math.round(Number(intervalSec));
   checkDelaySec = Math.round(Number(checkDelaySec ?? DEFAULT_CHECK_DELAY_SEC));
-  if (!selector) return { error: "Enter a CSS selector or pick an element first." };
+  if (!selectors.length) return { error: "Enter a CSS selector or pick an element first." };
+  if (selectors.length > MAX_SELECTORS) return { error: `You can watch at most ${MAX_SELECTORS} elements per tab.` };
   if (!Number.isFinite(intervalSec) || intervalSec < MIN_INTERVAL_SEC)
     return { error: `The refresh interval must be at least ${MIN_INTERVAL_SEC} seconds.` };
   if (!Number.isFinite(checkDelaySec) || checkDelaySec < 0 || checkDelaySec > MAX_CHECK_DELAY_SEC)
@@ -403,22 +446,27 @@ async function startMonitoring(tabId, selector, intervalSec, checkDelaySec = DEF
 
   const prev = await getTabState(tabId);
   if (prev?.status === "alarm") await dismissAlarm(tabId);
-  await updateTabState(tabId, { selector, intervalSec, checkDelaySec });
+  await updateTabState(tabId, { selectors, intervalSec, checkDelaySec });
   let res;
   try {
-    res = await execDom(tabId, pageExtract, [selector, { timeoutMs: 3000, settleMs: 300 }]);
+    res = await execDom(tabId, pageExtract, [selectors, { timeoutMs: 3000, settleMs: 300 }]);
   } catch (e) {
     return { error: "This page can't be accessed by the extension: " + e.message };
   }
-  if (res?.error) return { error: res.error };
-  if (!res?.found) return { error: "No element matches that selector on this page." };
+  const results = res?.results;
+  if (!results) return { error: "Could not read the page." };
+  for (const [i, r] of results.entries()) {
+    if (r.error) return { error: elementLabel(selectors, i) + r.error, index: i };
+    if (!r.found) return { error: elementLabel(selectors, i) + "No element matches that selector on this page.", index: i };
+  }
 
   const s = await updateTabState(tabId, {
     status: "running",
-    baseline: res.text.slice(0, MAX_TEXT),
+    baseline: results.map((r) => r.text.slice(0, MAX_TEXT)),
     current: null,
+    changed: [],
     checks: 0,
-    missing: 0,
+    missing: selectors.map(() => 0),
     startedAt: Date.now(),
     lastCheck: Date.now(),
     checkAt: null,
@@ -473,11 +521,12 @@ async function handleMessage(msg, sender) {
         others: await listOthers(tabId),
         minInterval: MIN_INTERVAL_SEC,
         maxCheckDelay: MAX_CHECK_DELAY_SEC,
+        maxSelectors: MAX_SELECTORS,
         defaultCheckDelay: DEFAULT_CHECK_DELAY_SEC,
       };
     case "setConfig": {
       const patch = {};
-      if (typeof msg.selector === "string") patch.selector = msg.selector;
+      if (Array.isArray(msg.selectors)) patch.selectors = msg.selectors.slice(0, MAX_SELECTORS).map((x) => String(x ?? ""));
       if (msg.intervalSec != null) patch.intervalSec = Number(msg.intervalSec);
       if (msg.checkDelaySec != null) patch.checkDelaySec = Number(msg.checkDelaySec);
       await updateTabState(tabId, patch);
@@ -485,27 +534,35 @@ async function handleMessage(msg, sender) {
     }
     case "test": {
       try {
-        const res = await execDom(tabId, pageExtract, [msg.selector, { timeoutMs: 1500, settleMs: 0 }]);
-        return res ?? { error: "No result" };
+        const res = await execDom(tabId, pageExtract, [[msg.selector], { timeoutMs: 1500, settleMs: 0 }]);
+        return res?.results?.[0] ?? { error: "No result" };
       } catch (e) {
         return { error: "This page can't be accessed by the extension: " + e.message };
       }
     }
     case "startPicker":
       try {
+        // Remember which element row the pick is for; picker.js reports it back.
+        await exec(tabId, (i) => (window.__pcaPickIndex = i), [Number(msg.index) || 0]);
         await api.scripting.executeScript({ target: { tabId }, files: ["dom.js", "picker.js"] });
         return { ok: true };
       } catch (e) {
         return { error: "This page can't be accessed by the extension: " + e.message };
       }
-    case "picked":
-      await updateTabState(tabId, { selector: msg.selector });
+    case "picked": {
+      const s = (await getTabState(tabId)) ?? defaultState();
+      const selectors = [...(s.selectors ?? [])];
+      const i = Math.min(Math.max(0, Number(msg.index) || 0), MAX_SELECTORS - 1);
+      while (selectors.length <= i) selectors.push("");
+      selectors[i] = msg.selector;
+      await updateTabState(tabId, { selectors });
       try {
         await api.action.openPopup();
       } catch {}
       return { ok: true };
+    }
     case "start":
-      return startMonitoring(tabId, msg.selector, msg.intervalSec, msg.checkDelaySec);
+      return startMonitoring(tabId, msg.selectors ?? msg.selector, msg.intervalSec, msg.checkDelaySec);
     case "stop":
       await stopMonitoring(tabId);
       return { ok: true };
@@ -549,7 +606,7 @@ api.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
     // Page was reloaded/navigated while alarming: restore the banner.
     await setBadge(tabId, "alarm");
     try {
-      await execDom(tabId, pageShowAlarm, [s.reason, s.selector]);
+      await execDom(tabId, pageShowAlarm, [s.reason, (s.changed ?? []).map((i) => s.selectors[i])]);
     } catch {}
   }
 });

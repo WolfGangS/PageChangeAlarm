@@ -7,6 +7,7 @@ It's useful for waiting on restocks, ticket drops, appointment slots, status pag
 ## Features
 
 - **Pick an element or type a selector:** click an element on the page, or enter any CSS selector. Elements inside shadow DOM (web components), including closed shadow roots, work too.
+- **Several elements per page:** watch up to 20 elements in one tab. Each is compared separately, and the alarm shows which ones changed.
 - **Refresh interval:** from 15 seconds up to hours.
 - **Check delay:** wait a set time after each refresh before comparing (1 second by default, adjustable under **Advanced**), for pages that fill in their content late.
 - **Text comparison:** compares the visible text of the element and everything inside it, after normalizing it (lowercase, no punctuation, single spaces). Changes to formatting and markup don't trigger the alarm.
@@ -22,18 +23,20 @@ It's useful for waiting on restocks, ticket drops, appointment slots, status pag
 2. Type a CSS selector, or click **Pick** and then click an element on the page.
    - While picking, ↑/↓ moves to the parent/child element, Enter selects and Esc cancels.
    - The popup closes while you pick. Click the icon again afterwards. The selector is already filled in.
-3. Optional: click **Test selector** to preview the text that will be watched.
+3. Optional: click **Test selector** under a row to preview the text that will be watched.
+   - To watch more elements on the same page, click **+ Add element** and repeat steps 2–3 for the new row. Each row has its own **Pick** and **Test selector**; × removes a row. Empty rows are ignored.
 4. Set the refresh interval (at least 15 seconds).
 5. Optional: under **Advanced**, change the **check delay after page load** (0–300 seconds, default 1). See [Dynamic pages](#how-it-works).
 6. Press **Go**.
 
 The icon badge shows **ON** while a tab is being watched and **!** once it has changed.
 
-When the watched text changes:
+When the text of any watched element changes:
 
 - refreshing stops,
 - a looping alarm plays,
-- a red banner appears on the page, the changed element is outlined, and the tab title flashes,
+- a red banner appears on the page, every changed element is outlined, and the tab title flashes,
+- the popup marks the changed rows and shows a before/after for each,
 - a desktop notification appears (click it to jump to the tab).
 
 To dismiss the alarm, click **Dismiss** on the banner or in the popup, or close the tab. **Dismiss & restart** in the popup starts watching again, using the page's current content as the new baseline.
@@ -153,7 +156,8 @@ LICENSE             GNU GPL v3
 
 - **Normalization:** the text of all elements matching the selector, including their children, is converted with Unicode NFKC and lowercased. Punctuation and invisible formatting characters are removed, and whitespace runs are collapsed into single spaces. The result is compared with the text captured when you pressed **Go**.
 - **Dynamic pages:** after each reload, the extension first waits for the **check delay** (1 second by default; 0 turns it off). It then waits up to 10 seconds for the element to appear, and for its text to stay unchanged for 1 second, before comparing. That's enough for most pages that render with JavaScript. A delay is for pages that show placeholder text such as "Loading…" for more than a second before the real content arrives; without one, the placeholder would be compared and raise a false alarm. The delay applies only after refreshes. The baseline is taken immediately when you press **Go**, from the page as you see it. The delay timer runs inside the page, like the refresh timer, so it keeps working while the browser suspends the extension's background script.
-- **Element disappears:** if the element is missing on two reloads in a row, that counts as a change.
+- **Several elements:** each element has its own baseline and is compared on its own. All elements are read in the same pass after each reload, and one alarm covers every element that changed in that check.
+- **Element disappears:** if an element is missing on two reloads in a row, that counts as a change for that element.
 - **Storage:** state is kept in `storage.session`, which is memory-only. It survives the background script being suspended, but it is cleared when the browser restarts or the tab closes.
 - **Refresh timing:** the refresh timer runs in the page. A backup `alarms` watchdog reloads the tab if that timer never fires, for example after a network error page or when the browser discards the tab to save memory.
 
