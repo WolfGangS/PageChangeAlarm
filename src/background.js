@@ -175,12 +175,32 @@ async function pageExtract(selectors, opts) {
 
 function pageScheduleReload(ms) {
   const api = globalThis.browser ?? globalThis.chrome;
-  clearTimeout(window.__pcaReloadTimer);
-  window.__pcaReloadTimer = setTimeout(() => {
+  const send = (msg) => {
     try {
-      Promise.resolve(api.runtime.sendMessage({ type: "reloadDue" })).catch(() => {});
+      Promise.resolve(api.runtime.sendMessage(msg)).catch(() => {});
     } catch {}
-  }, ms);
+  };
+  clearTimeout(window.__pcaReloadTimer);
+  window.__pcaReloadTimer = setTimeout(() => send({ type: "reloadDue" }), ms);
+
+  // Badge countdown: wake the background exactly when the label (largest unit
+  // only: 2H, 12M, 33S) changes, so it can redraw it. Mirrors countdownLabel().
+  const due = Date.now() + ms;
+  clearTimeout(window.__pcaBadgeTimer);
+  const tick = () => {
+    const rem = due - Date.now();
+    const total = Math.ceil(rem / 1000);
+    if (total <= 0) return;
+    const unit = total >= 3600 ? 3600 : total >= 60 ? 60 : 1;
+    const value = Math.floor(total / unit);
+    // The label changes once fewer than value*unit seconds (rounded up) remain.
+    const wait = rem - (value * unit - 1) * 1000;
+    window.__pcaBadgeTimer = setTimeout(() => {
+      send({ type: "badgeTick" });
+      tick();
+    }, Math.max(wait, 0) + 20);
+  };
+  tick();
 }
 
 // After a page load, wait the configured delay in the page, then ask the
@@ -198,6 +218,7 @@ function pageScheduleCheck(ms) {
 
 function pageCancelReload() {
   clearTimeout(window.__pcaReloadTimer);
+  clearTimeout(window.__pcaBadgeTimer);
   clearTimeout(window.__pcaCheckTimer);
   window.__pcaReloadTimer = null;
   window.__pcaCheckTimer = null;
@@ -273,12 +294,27 @@ function pageHideAlarm() {
 // ---------------------------------------------------------------------------
 // Badge, sound, notifications
 
-async function setBadge(tabId, status) {
-  const map = {
-    running: ["ON", "#16a34a"],
-    alarm: ["!", "#dc2626"],
-  };
-  const [text, color] = map[status] ?? ["", "#000000"];
+// Time until the next refresh, in its largest unit only and rounded down:
+// 1 h 27 min 14 s -> "1H", 12 min 40 s -> "12M", 33 s -> "33S".
+function countdownLabel(nextAt) {
+  if (!nextAt) return "…"; // reloading or checking: no refresh scheduled yet
+  const total = Math.max(0, Math.ceil((nextAt - Date.now()) / 1000));
+  if (total >= 3600) return Math.floor(total / 3600) + "H";
+  if (total >= 60) return Math.floor(total / 60) + "M";
+  return total + "S";
+}
+
+// While running, the badge counts down to the next refresh. nextAt is read
+// from the tab state unless given.
+async function setBadge(tabId, status, nextAt) {
+  let text = "";
+  let color = "#000000";
+  if (status === "running") {
+    if (nextAt === undefined) nextAt = (await getTabState(tabId))?.nextAt;
+    [text, color] = [countdownLabel(nextAt), "#16a34a"];
+  } else if (status === "alarm") {
+    [text, color] = ["!", "#dc2626"];
+  }
   try {
     await api.action.setBadgeText({ tabId, text });
     if (text) await api.action.setBadgeBackgroundColor({ tabId, color });
@@ -343,14 +379,15 @@ function scheduleWatchdog(tabId, delaySec) {
 
 async function scheduleNext(tabId, s) {
   const ms = s.intervalSec * 1000;
-  await updateTabState(tabId, { nextAt: Date.now() + ms });
+  const nextAt = Date.now() + ms;
+  await updateTabState(tabId, { nextAt });
   try {
     await exec(tabId, pageScheduleReload, [ms]);
     scheduleWatchdog(tabId, s.intervalSec + WATCHDOG_GRACE_SEC);
   } catch {
     scheduleWatchdog(tabId, s.intervalSec);
   }
-  await setBadge(tabId, "running");
+  await setBadge(tabId, "running", nextAt);
 }
 
 async function stopTimers(tabId) {
@@ -362,7 +399,7 @@ async function stopTimers(tabId) {
 
 // Called when a watched tab finishes loading: check now, or after the delay.
 async function onPageLoaded(tabId, s) {
-  await setBadge(tabId, "running");
+  await setBadge(tabId, "running", null);
   const delaySec = s.checkDelaySec || 0;
   if (!delaySec) return runCheck(tabId);
   await updateTabState(tabId, { nextAt: null, checkAt: Date.now() + delaySec * 1000 });
@@ -392,7 +429,7 @@ async function runCheck(tabId) {
       // Page not scriptable right now (e.g. network error page). Retry later.
       await updateTabState(tabId, { lastCheck: Date.now(), lastError: "Could not read the page: " + e.message });
       scheduleWatchdog(tabId, s.intervalSec);
-      await setBadge(tabId, "running");
+      await setBadge(tabId, "running", null);
       return;
     }
 
@@ -643,12 +680,17 @@ async function handleMessage(msg, sender) {
       } catch {}
       scheduleWatchdog(tabId, s.intervalSec + WATCHDOG_GRACE_SEC); // safety net until the next check
       await updateTabState(tabId, { nextAt: null, checkAt: null });
+      await setBadge(tabId, "running", null);
       await api.tabs.reload(tabId);
       return { ok: true };
     }
     case "reloadDue": {
       const s = await getTabState(tabId);
-      if (s?.status === "running") await api.tabs.reload(tabId);
+      if (s?.status === "running") {
+        await updateTabState(tabId, { nextAt: null });
+        await setBadge(tabId, "running", null);
+        await api.tabs.reload(tabId);
+      }
       return { ok: true };
     }
     case "focusTab":
@@ -658,6 +700,11 @@ async function handleMessage(msg, sender) {
     case "checkDue":
       runCheck(tabId);
       return { ok: true };
+    case "badgeTick": {
+      const s = await getTabState(tabId);
+      if (s?.status === "running") await setBadge(tabId, "running", s.nextAt);
+      return { ok: true };
+    }
     case "keepalive":
       return { ok: true };
   }

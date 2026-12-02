@@ -1,6 +1,6 @@
 {
   "name": "page-change-alarm",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Browser extension that refreshes a tab and sounds an alarm when a watched element's text changes.",
   "license": "GPL-3.0-or-later",

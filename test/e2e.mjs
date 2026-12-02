@@ -342,18 +342,30 @@ try {
     refreshed.nextAt > Date.now() + 50000, JSON.stringify({ status: refreshed?.status, inSec: (refreshed?.nextAt - Date.now()) / 1000 }));
   await sw.evaluate(`stopMonitoring(${tabId})`);
 
+  console.log("badge countdown");
+  r = await sw.evaluate(`(() => { const n = Date.now(); return [5261e3, 760e3, 33e3, 60e3, 3600e3, 59.4e3, 58.4e3].map((ms) => countdownLabel(n + ms)).concat(countdownLabel(null)) })()`);
+  check("label shows the largest unit only", JSON.stringify(r) === '["1H","12M","33S","1M","1H","1M","59S","…"]', JSON.stringify(r));
+  const badge = () => sw.evaluate(`chrome.action.getBadgeText({tabId:${tabId}})`);
+  r = await sw.evaluate(`startMonitoring(${tabId}, "#x", 61, 0)`);
+  const b1 = await badge();
+  check("badge shows minutes after start", r?.ok === true && b1 === "1M", JSON.stringify({ r, b1 }));
+  const b2 = await waitFor(async () => { const b = await badge(); return /^\d+S$/.test(b) ? b : null; }, 5000, 200);
+  check("badge switches to seconds when under a minute", b2 === "59S" || b2 === "58S", JSON.stringify(b2));
+  await sw.evaluate(`stopMonitoring(${tabId})`);
+  check("badge cleared on stop", (await badge()) === "", JSON.stringify(await badge()));
+
   console.log("saved settings per host and path");
   const siteK = `site:127.0.0.1:${server.address().port}/`;
   const saved = await sw.evaluate(`api.storage.local.get(${JSON.stringify(siteK)}).then((r) => r[${JSON.stringify(siteK)}])`);
   check("Go saved the settings under host:port + path", JSON.stringify(saved?.selectors) === '["#x"]' &&
-    saved.intervalSec === 60 && saved.checkDelaySec === 0, JSON.stringify(saved));
+    saved.intervalSec === 61 && saved.checkDelaySec === 0, JSON.stringify(saved));
   // A fresh tab state stands in for a new tab on the same page.
   await sw.evaluate(`api.storage.session.remove(key(${tabId}))`);
   r = await sw.evaluate(`handleMessage({type:"getState", tabId:${tabId}}, {})`);
   check("only the popup's getState loads saved settings", r?.restored === false && r.state.selectors.length === 0, JSON.stringify(r?.state?.selectors));
   r = await sw.evaluate(`handleMessage({type:"getState", fromPopup:true, tabId:${tabId}}, {})`);
   check("first popup open restores them", r?.restored === true && JSON.stringify(r.state.selectors) === '["#x"]' &&
-    r.state.intervalSec === 60 && r.state.checkDelaySec === 0, JSON.stringify({ restored: r?.restored, sel: r?.state?.selectors }));
+    r.state.intervalSec === 61 && r.state.checkDelaySec === 0, JSON.stringify({ restored: r?.restored, sel: r?.state?.selectors }));
   await sw.evaluate(`handleMessage({type:"setConfig", tabId:${tabId}, selectors:["#late"], intervalSec:120}, {})`);
   r = await sw.evaluate(`handleMessage({type:"getState", fromPopup:true, tabId:${tabId}}, {})`);
   check("later popup opens don't reload them", r?.restored === false && JSON.stringify(r.state.selectors) === '["#late"]' &&

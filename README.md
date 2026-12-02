@@ -29,7 +29,7 @@ It's useful for waiting on restocks, ticket drops, appointment slots, status pag
 5. Optional: under **Advanced**, change the **check delay after page load** (0–300 seconds, default 1). See [Dynamic pages](#how-it-works).
 6. Press **Go**.
 
-The icon badge shows **ON** while a tab is being watched and **!** once it has changed.
+While a tab is being watched, the icon badge counts down to the next refresh, showing only the largest unit: **2H**, **12M** or **33S** (1 hour 27 minutes left shows as **1H**). It shows **…** while the page reloads and is checked, and **!** once it has changed.
 
 When the text of any watched element changes:
 
