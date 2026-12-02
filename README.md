@@ -14,7 +14,7 @@ It's useful for waiting on restocks, ticket drops, appointment slots, status pag
 - **Alarm until dismissed:** when the text changes, refreshing stops and a looping alarm plays until you dismiss it. You also get an on-page banner, a flashing tab title and a desktop notification.
 - **Several tabs at once:** each tab has its own selector and interval. The popup always shows the current tab and lists the other watched tabs.
 - **Quick restart:** settings stay with the tab after you stop or dismiss, so you can start again with one click.
-- **No saved data:** settings are kept only in memory, per tab. Nothing is stored per domain or written to disk, and everything is cleared when the browser restarts.
+- **Remembers each page's settings:** when you press **Go**, the selectors, interval and check delay are saved for that page's host (including the port) and path. The first time you open the popup in a tab on that page, they are filled in again. See [Saved settings](#saved-settings).
 - **No tracking or dependencies:** no network requests, analytics or third-party code.
 
 ## Usage
@@ -158,8 +158,16 @@ LICENSE             GNU GPL v3
 - **Dynamic pages:** after each reload, the extension first waits for the **check delay** (1 second by default; 0 turns it off). It then waits up to 10 seconds for the element to appear, and for its text to stay unchanged for 1 second, before comparing. That's enough for most pages that render with JavaScript. A delay is for pages that show placeholder text such as "Loading…" for more than a second before the real content arrives; without one, the placeholder would be compared and raise a false alarm. The delay applies only after refreshes. The baseline is taken immediately when you press **Go**, from the page as you see it. The delay timer runs inside the page, like the refresh timer, so it keeps working while the browser suspends the extension's background script.
 - **Several elements:** each element has its own baseline and is compared on its own. All elements are read in the same pass after each reload, and one alarm covers every element that changed in that check.
 - **Element disappears:** if an element is missing on two reloads in a row, that counts as a change for that element.
-- **Storage:** state is kept in `storage.session`, which is memory-only. It survives the background script being suspended, but it is cleared when the browser restarts or the tab closes.
+- **Storage:** the watch state of each tab (baselines, timers, alarm) is kept in `storage.session`, which is memory-only. It survives the background script being suspended, but it is cleared when the browser restarts or the tab closes. Only the settings are saved to disk; see [Saved settings](#saved-settings).
 - **Refresh timing:** the refresh timer runs in the page. A backup `alarms` watchdog reloads the tab if that timer never fires, for example after a network error page or when the browser discards the tab to save memory.
+
+## Saved settings
+
+Each time you press **Go**, the settings (selectors, refresh interval and check delay) are saved in the extension's local storage. The key is the page's host, including the port when it isn't the default, plus its path. The query string and `#fragment` are ignored. For example, `https://shop.example:8443/item/42?ref=x` is saved as `shop.example:8443/item/42`. A later **Go** on the same page replaces the saved settings.
+
+The saved settings are read only once per tab, the first time you open the popup in that tab on a website. If settings were saved for that page, they are filled in and the status line says so. After that, the tab keeps its own settings in memory as before. Changing them, or moving to another page in the same tab, doesn't load saved settings again until you open the page in a new tab. Nothing starts watching automatically: you still press **Go**.
+
+Saved settings stay on your computer. They are never uploaded anywhere, and they are removed when you uninstall the extension.
 
 ## Shadow DOM
 
@@ -190,7 +198,7 @@ Many sites build parts of the page from web components, whose content is inside 
 | --- | --- |
 | `<all_urls>` | read the watched element and reload the tab on whatever site you choose |
 | `tabs`, `scripting` | inject the picker, text reader and alarm banner into the tab |
-| `storage` | memory-only per-tab settings (`storage.session`) |
+| `storage` | per-tab state in memory (`storage.session`) and settings saved per page (`storage.local`) |
 | `alarms` | watchdog that keeps refreshing if the in-page timer is lost |
 | `notifications` | desktop notification when a page changes |
 | `offscreen` | Chrome only: play the alarm sound |

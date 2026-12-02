@@ -234,6 +234,8 @@ function render(res) {
     info.push(`Check #${st.checks} — last ${ago(st.lastCheck)}`);
     if (st.checkAt) info.push(`page loaded, checking in ${inSec(st.checkAt)}`);
     else if (st.nextAt) info.push(`next refresh in ${inSec(st.nextAt)}`);
+  } else if (restoredNote && st.status === "idle") {
+    info.push("Restored the settings last used on this page.");
   } else if (alarming) {
     info.push(`Changed ${ago(st.alarmAt)} after ${st.checks} check${st.checks === 1 ? "" : "s"}. Dismiss to stop the sound; your settings are kept.`);
   }
@@ -265,8 +267,10 @@ function render(res) {
   lastState = st;
 }
 
+let restoredNote = false; // settings were just restored from the ones saved for this page
 async function refresh() {
-  const res = await send({ type: "getState" });
+  const res = await send({ type: "getState", fromPopup: true });
+  if (res?.restored) restoredNote = true;
   if (res?.state) render(res);
 }
 

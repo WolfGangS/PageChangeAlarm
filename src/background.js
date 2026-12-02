@@ -2,8 +2,11 @@
 // Page Change Alarm — background (Chrome service worker / Firefox event page).
 //
 // Per-tab state lives in storage.session: it is kept in memory only, survives the
-// background being suspended, and is wiped when the browser restarts. Nothing is
-// written to disk and nothing is keyed by domain.
+// background being suspended, and is wiped when the browser restarts.
+//
+// The settings (selectors, interval, check delay) are also saved in storage.local
+// under the page's host (with port) and path whenever watching starts. They are
+// read once per tab: the first time the popup is opened on a web page in that tab.
 
 const api = globalThis.browser ?? globalThis.chrome;
 
@@ -15,6 +18,56 @@ const MAX_SELECTORS = 20;
 const WATCHDOG_GRACE_SEC = 45;
 
 const key = (tabId) => `tab:${tabId}`;
+
+// "example.com:8080/some/path" for http(s), "/path/to/file.html" for file: URLs.
+// URL.host includes the port whenever it isn't the scheme's default.
+function siteKey(url) {
+  try {
+    const u = new URL(url);
+    if (!/^(https?|file):$/.test(u.protocol)) return null;
+    return `site:${u.host}${u.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+async function tabSiteKey(tabId) {
+  try {
+    return siteKey((await api.tabs.get(tabId)).url);
+  } catch {
+    return null;
+  }
+}
+
+async function saveSiteSettings(tabId, s) {
+  const k = await tabSiteKey(tabId);
+  if (!k) return;
+  await api.storage.local.set({
+    [k]: { selectors: s.selectors, intervalSec: s.intervalSec, checkDelaySec: s.checkDelaySec, savedAt: Date.now() },
+  });
+}
+
+// On the first popup open for a tab, take the settings saved for its page. Once
+// that has been looked up for a web page the tab is marked and never reads them
+// again, so later edits in this tab are kept even if the tab navigates.
+async function loadSiteSettingsOnce(tabId) {
+  const s = await getTabState(tabId);
+  if (s?.siteLoaded) return false;
+  const k = await tabSiteKey(tabId);
+  if (!k) return false; // e.g. a new-tab page: try again once it shows a website
+  const saved = (await api.storage.local.get(k))[k];
+  const patch = { siteLoaded: true };
+  let restored = false;
+  if (saved && (!s || s.status === "idle") && Array.isArray(saved.selectors) && saved.selectors.length) {
+    patch.selectors = saved.selectors.slice(0, MAX_SELECTORS).map((x) => String(x ?? ""));
+    if (Number(saved.intervalSec) >= MIN_INTERVAL_SEC) patch.intervalSec = Math.round(Number(saved.intervalSec));
+    const d = Number(saved.checkDelaySec);
+    if (Number.isFinite(d) && d >= 0 && d <= MAX_CHECK_DELAY_SEC) patch.checkDelaySec = Math.round(d);
+    restored = true;
+  }
+  await updateTabState(tabId, patch);
+  return restored;
+}
 
 function defaultState() {
   return {
@@ -29,6 +82,7 @@ function defaultState() {
     missing: [], // consecutive loads each selector was not found
     startedAt: null,
     lastCheck: null,
+    siteLoaded: false, // saved settings for the page have been looked up (once per tab)
     nextAt: null,
     checkAt: null,
     alarmAt: null,
@@ -473,7 +527,11 @@ async function startMonitoring(tabId, selectors, intervalSec, checkDelaySec = DE
     alarmAt: null,
     reason: null,
     lastError: null,
+    siteLoaded: true, // don't let a later first popup open overwrite these
   });
+  try {
+    await saveSiteSettings(tabId, s);
+  } catch {}
   await scheduleNext(tabId, s);
   return { ok: true };
 }
@@ -515,8 +573,10 @@ async function listOthers(exceptTabId) {
 async function handleMessage(msg, sender) {
   const tabId = msg.tabId ?? sender.tab?.id;
   switch (msg.type) {
-    case "getState":
+    case "getState": {
+      const restored = msg.fromPopup ? await loadSiteSettingsOnce(tabId) : false;
       return {
+        restored,
         state: { ...defaultState(), ...((await getTabState(tabId)) ?? {}) },
         others: await listOthers(tabId),
         minInterval: MIN_INTERVAL_SEC,
@@ -524,6 +584,7 @@ async function handleMessage(msg, sender) {
         maxSelectors: MAX_SELECTORS,
         defaultCheckDelay: DEFAULT_CHECK_DELAY_SEC,
       };
+    }
     case "setConfig": {
       const patch = {};
       if (Array.isArray(msg.selectors)) patch.selectors = msg.selectors.slice(0, MAX_SELECTORS).map((x) => String(x ?? ""));

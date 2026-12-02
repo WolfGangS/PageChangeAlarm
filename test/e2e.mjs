@@ -341,6 +341,24 @@ try {
   check("still watching, next refresh rescheduled", refreshed?.status === "running" &&
     refreshed.nextAt > Date.now() + 50000, JSON.stringify({ status: refreshed?.status, inSec: (refreshed?.nextAt - Date.now()) / 1000 }));
   await sw.evaluate(`stopMonitoring(${tabId})`);
+
+  console.log("saved settings per host and path");
+  const siteK = `site:127.0.0.1:${server.address().port}/`;
+  const saved = await sw.evaluate(`api.storage.local.get(${JSON.stringify(siteK)}).then((r) => r[${JSON.stringify(siteK)}])`);
+  check("Go saved the settings under host:port + path", JSON.stringify(saved?.selectors) === '["#x"]' &&
+    saved.intervalSec === 60 && saved.checkDelaySec === 0, JSON.stringify(saved));
+  // A fresh tab state stands in for a new tab on the same page.
+  await sw.evaluate(`api.storage.session.remove(key(${tabId}))`);
+  r = await sw.evaluate(`handleMessage({type:"getState", tabId:${tabId}}, {})`);
+  check("only the popup's getState loads saved settings", r?.restored === false && r.state.selectors.length === 0, JSON.stringify(r?.state?.selectors));
+  r = await sw.evaluate(`handleMessage({type:"getState", fromPopup:true, tabId:${tabId}}, {})`);
+  check("first popup open restores them", r?.restored === true && JSON.stringify(r.state.selectors) === '["#x"]' &&
+    r.state.intervalSec === 60 && r.state.checkDelaySec === 0, JSON.stringify({ restored: r?.restored, sel: r?.state?.selectors }));
+  await sw.evaluate(`handleMessage({type:"setConfig", tabId:${tabId}, selectors:["#late"], intervalSec:120}, {})`);
+  r = await sw.evaluate(`handleMessage({type:"getState", fromPopup:true, tabId:${tabId}}, {})`);
+  check("later popup opens don't reload them", r?.restored === false && JSON.stringify(r.state.selectors) === '["#late"]' &&
+    r.state.intervalSec === 120, JSON.stringify({ restored: r?.restored, sel: r?.state?.selectors }));
+  await sw.evaluate(`api.storage.local.clear()`);
 } catch (e) {
   failures++;
   console.log(`  FAIL  ${e.message}`);
