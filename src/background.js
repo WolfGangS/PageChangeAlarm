@@ -532,12 +532,15 @@ async function handleMessage(msg, sender) {
       await updateTabState(tabId, patch);
       return { ok: true };
     }
-    case "test": {
+    case "preview": {
+      // Live preview for the popup: read every selector once, without
+      // waiting for elements to appear (the page is already loaded).
+      const selectors = (Array.isArray(msg.selectors) ? msg.selectors : []).slice(0, MAX_SELECTORS).map(String);
       try {
-        const res = await execDom(tabId, pageExtract, [[msg.selector], { timeoutMs: 1500, settleMs: 0 }]);
-        return res?.results?.[0] ?? { error: "No result" };
+        const res = await execDom(tabId, pageExtract, [selectors, { timeoutMs: 0, settleMs: 0 }]);
+        return { results: res?.results ?? [] };
       } catch (e) {
-        return { error: "This page can't be accessed by the extension: " + e.message };
+        return { unavailable: true }; // page not scriptable right now (e.g. reloading)
       }
     }
     case "startPicker":
@@ -569,6 +572,19 @@ async function handleMessage(msg, sender) {
     case "dismiss":
       await dismissAlarm(tabId);
       return { ok: true };
+    case "refreshNow": {
+      // Popup's "Refresh now": reload immediately instead of waiting for the timer.
+      const s = await getTabState(tabId);
+      if (s?.status !== "running") return { error: "Not watching this tab." };
+      if (checking.has(tabId)) return { busy: true }; // a reload now would break the check in progress
+      try {
+        await exec(tabId, pageCancelReload);
+      } catch {}
+      scheduleWatchdog(tabId, s.intervalSec + WATCHDOG_GRACE_SEC); // safety net until the next check
+      await updateTabState(tabId, { nextAt: null, checkAt: null });
+      await api.tabs.reload(tabId);
+      return { ok: true };
+    }
     case "reloadDue": {
       const s = await getTabState(tabId);
       if (s?.status === "running") await api.tabs.reload(tabId);

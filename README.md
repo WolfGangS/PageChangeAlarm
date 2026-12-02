@@ -23,8 +23,8 @@ It's useful for waiting on restocks, ticket drops, appointment slots, status pag
 2. Type a CSS selector, or click **Pick** and then click an element on the page.
    - While picking, ↑/↓ moves to the parent/child element, Enter selects and Esc cancels.
    - The popup closes while you pick. Click the icon again afterwards. The selector is already filled in.
-3. Optional: click **Test selector** under a row to preview the text that will be watched.
-   - To watch more elements on the same page, click **+ Add element** and repeat steps 2–3 for the new row. Each row has its own **Pick** and **Test selector**; × removes a row. Empty rows are ignored.
+3. Check the line under the selector. It updates live as you type, and shows how many elements match and a preview of the text that will be watched. It also tells you if the selector doesn't match anything, or isn't valid yet.
+   - To watch more elements on the same page, click **+ Add element** and repeat step 2 for the new row. Each row has its own **Pick** and live preview; × removes a row. Empty rows are ignored.
 4. Set the refresh interval (at least 15 seconds).
 5. Optional: under **Advanced**, change the **check delay after page load** (0–300 seconds, default 1). See [Dynamic pages](#how-it-works).
 6. Press **Go**.
@@ -39,7 +39,7 @@ When the text of any watched element changes:
 - the popup marks the changed rows and shows a before/after for each,
 - a desktop notification appears (click it to jump to the tab).
 
-To dismiss the alarm, click **Dismiss** on the banner or in the popup, or close the tab. **Dismiss & restart** in the popup starts watching again, using the page's current content as the new baseline.
+To dismiss the alarm, click **Dismiss** on the banner or in the popup, or close the tab. **Restart** in the popup dismisses the alarm and starts watching again, using the page's current content as the new baseline.
 
 ## Installation
 

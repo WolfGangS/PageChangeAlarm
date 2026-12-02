@@ -12,6 +12,8 @@
   --alarm-bg: #fef2f2;
   --alarm-border: #fecaca;
   --mark: #fde68a;
+  --preview-bg: rgba(0, 0, 0, .035);
+  --preview-bar: #d1d5db;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -26,10 +28,14 @@
     --alarm-bg: #3b1414;
     --alarm-border: #7f1d1d;
     --mark: #92400e;
+    --preview-bg: rgba(255, 255, 255, .05);
+    --preview-bar: #6b7280;
   }
 }
 
 * { box-sizing: border-box; }
+/* The hidden attribute must win over component display rules (flex, -webkit-box…) */
+[hidden] { display: none !important; }
 body {
   margin: 0;
   width: 360px;
@@ -63,7 +69,7 @@ input, select {
 }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .sel { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
-#interval, #checkDelay { width: 90px; }
+#checkDelay { width: 90px; }
 input:disabled, select:disabled { opacity: .6; }
 
 button {
@@ -85,8 +91,23 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); fon
 /* Watched element rows */
 .watch { padding: 8px 0 10px; border-bottom: 1px solid var(--border); }
 .watch:first-child { padding-top: 0; }
+.watch:last-child { border-bottom: 0; padding-bottom: 2px; }
 .watch-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-.watch-label { margin: 0; flex: 1; }
+.watch-label { margin: 0; flex: none; }
+/* Live match status, on the header line beside "Element N" */
+.watch .test-result {
+  flex: 1; min-width: 0; margin-left: 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.watch .test-result.found { color: var(--ok); }
+.watch .preview {
+  margin-top: 4px; max-height: none; overflow: hidden;
+  /* A quote-style strip, so it doesn't read as another text field */
+  background: var(--preview-bg); border: 0; border-left: 3px solid var(--preview-bar);
+  border-radius: 0 4px 4px 0; padding: 4px 8px;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical;
+}
+.watch.pending .test-result, .watch.pending .preview { opacity: .45; }
 .watch.changed .watch-label { color: var(--danger); }
 .watch.changed .sel { border-color: var(--danger); }
 .watch.invalid .sel { border-color: var(--danger); outline: 2px solid var(--danger); outline-offset: -1px; }
@@ -106,8 +127,11 @@ button.add {
   background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 15px; line-height: 1;
 }
 
-.actions { display: flex; gap: 8px; margin-top: 14px; }
-.actions button { flex: 1; padding: 8px; font-size: 14px; }
+/* Bottom bar: refresh interval on the left, Go / Stop on the right */
+.actions { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.actions .interval-label { margin: 0; font-weight: 500; font-size: 12px; white-space: nowrap; }
+.actions #interval { width: 52px; }
+.actions button { margin-left: auto; min-width: 76px; padding: 8px 16px; font-size: 14px; }
 
 .preview, .diff {
   margin-top: 6px;
@@ -135,6 +159,7 @@ details label { margin-top: 8px; }
 
 .error { margin-top: 10px; color: var(--danger); font-weight: 500; }
 #info { margin-top: 10px; }
+#info .link { font-size: inherit; white-space: nowrap; }
 
 .notice { padding: 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--field); margin-bottom: 10px; }
 .notice button { display: block; margin-top: 8px; }

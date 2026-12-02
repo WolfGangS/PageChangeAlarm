@@ -155,9 +155,16 @@ try {
     sw.evaluate(`chrome.runtime.getContexts({contextTypes:["OFFSCREEN_DOCUMENT"]}).then(x => x.length)`);
 
   console.log("selector & validation");
-  const t = await sw.evaluate(`handleMessage({type:"test", tabId:${tabId}, selector:"#x"}, {})`);
+  const preview = (sels) => sw.evaluate(`handleMessage({type:"preview", tabId:${tabId}, selectors:${JSON.stringify(sels)}}, {})`);
+  const t = (await preview(["#x"])).results?.[0];
   check("test selector finds element", t?.found === true && t.count === 1, JSON.stringify(t));
   check("text is normalized", t?.text === "in stock 5 items", JSON.stringify(t?.text));
+  const t0 = Date.now();
+  const pv = await preview(["#x", "#", "#nope"]);
+  const pvMs = Date.now() - t0;
+  check("live preview reads all rows in one call", pv?.results?.length === 3 && pv.results[0].found &&
+    !!pv.results[1].error && pv.results[2].found === false, JSON.stringify(pv));
+  check("live preview doesn't wait for missing elements", pvMs < 1000, `${pvMs} ms`);
   const bad = await sw.evaluate(`startMonitoring(${tabId}, "#x", 10)`);
   check("interval below 15s is rejected", !!bad?.error, JSON.stringify(bad));
   const missing = await sw.evaluate(`startMonitoring(${tabId}, "#nope", 15)`);
@@ -218,7 +225,7 @@ try {
   check("picker produces selector", picked === "#x > span", JSON.stringify(picked));
 
   console.log("shadow DOM");
-  const testSel = (sel) => sw.evaluate(`handleMessage({type:"test", tabId:${tabId}, selector:${JSON.stringify(sel)}}, {})`);
+  const testSel = async (sel) => (await preview([sel])).results?.[0];
   let r = await testSel("#pb");
   check("host text includes shadow content, not hidden text", r?.text === "price $10", JSON.stringify(r));
   r = await testSel("closed-box >>> b");
@@ -316,6 +323,24 @@ try {
   check("both changed elements are highlighted, the other is not", !!o && /solid/.test(o[0]) && /solid/.test(o[1]) && o[2] === "", JSON.stringify(o));
   await sw.evaluate(`dismissAlarm(${tabId})`);
   check("highlights removed on dismiss", JSON.stringify(await outlines()) === JSON.stringify(["", "", ""]), JSON.stringify(await outlines()));
+
+  console.log("refresh now");
+  r = await sw.evaluate(`handleMessage({type:"refreshNow", tabId:${tabId}}, {})`);
+  check("refresh now is refused when not watching", !!r?.error, JSON.stringify(r));
+  r = await sw.evaluate(`startMonitoring(${tabId}, "#x", 60, 0)`); // 60 s: no timed reload during this test
+  const loadsBefore = loads;
+  const clicked = Date.now();
+  r = await sw.evaluate(`handleMessage({type:"refreshNow", tabId:${tabId}}, {})`);
+  check("refresh now accepted", r?.ok === true, JSON.stringify(r));
+  const refreshed = await waitFor(async () => {
+    const s = await state();
+    return s.checks >= 1 ? s : null;
+  }, 10000, 200);
+  check("page reloads and is checked right away", !!refreshed && loads === loadsBefore + 1 && Date.now() - clicked < 10000,
+    `loads=${loads - loadsBefore}, checks=${refreshed?.checks}`);
+  check("still watching, next refresh rescheduled", refreshed?.status === "running" &&
+    refreshed.nextAt > Date.now() + 50000, JSON.stringify({ status: refreshed?.status, inSec: (refreshed?.nextAt - Date.now()) / 1000 }));
+  await sw.evaluate(`stopMonitoring(${tabId})`);
 } catch (e) {
   failures++;
   console.log(`  FAIL  ${e.message}`);

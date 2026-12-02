@@ -32,18 +32,26 @@ function addRow(value = "", focus = false) {
     remove: q(".remove"),
     input: q(".sel"),
     pick: q(".pick"),
-    test: q(".test"),
     result: q(".test-result"),
     preview: q(".preview"),
+    seq: 0, // bumped per preview request; stale responses are ignored
+    timer: null,
   };
   row.input.value = value;
   row.input.addEventListener("input", () => {
     row.root.classList.remove("invalid");
     saveConfig();
+    // Live preview once typing pauses.
+    clearTimeout(row.timer);
+    row.seq++; // anything in flight for this row is now stale
+    row.root.classList.add("pending"); // fade the old result until the new one arrives
+    row.timer = setTimeout(() => {
+      row.timer = null;
+      previewRows([row]);
+    }, 300);
   });
   row.input.addEventListener("keydown", (e) => e.key === "Enter" && go());
   row.pick.addEventListener("click", () => pick(row));
-  row.test.addEventListener("click", () => test(row));
   row.remove.addEventListener("click", () => removeRow(row));
   $("watchList").append(root);
   rows.push(row);
@@ -64,6 +72,7 @@ function buildRows(selectors) {
   $("watchList").replaceChildren();
   rows = [];
   for (const sel of selectors?.length ? selectors : [""]) addRow(sel);
+  previewRows(rows);
 }
 
 function updateRows() {
@@ -73,7 +82,7 @@ function updateRows() {
     r.label.htmlFor = r.input.id;
     r.label.textContent = single ? "Element to watch" : `Element ${i + 1}`;
     r.remove.hidden = single || running;
-    for (const el of [r.input, r.pick, r.test, r.remove]) el.disabled = running;
+    for (const el of [r.input, r.pick, r.remove]) el.disabled = running;
   });
   $("add").hidden = running || rows.length >= maxSelectors;
 }
@@ -174,7 +183,7 @@ function render(res) {
   maxCheckDelay = res.maxCheckDelay ?? 300;
   defaultCheckDelay = res.defaultCheckDelay ?? 1;
   maxSelectors = res.maxSelectors ?? 20;
-  $("intervalHint").textContent = `Minimum ${minInterval} seconds.`;
+  $("interval").title = `Minimum ${minInterval} seconds`;
 
   running = st.status === "running";
   const alarming = st.status === "alarm";
@@ -200,7 +209,8 @@ function render(res) {
   pill.textContent = { idle: "Idle", running: "Watching", alarm: "Changed!" }[st.status];
 
   $("go").hidden = running;
-  $("go").textContent = alarming ? "Dismiss & restart" : "Go";
+  $("go").textContent = alarming ? "Restart" : "Go";
+  $("go").title = alarming ? "Dismiss the alarm and start watching again, from the page as it is now" : "";
   $("stop").hidden = !running;
   for (const id of ["interval", "unit", "checkDelay"]) $(id).disabled = running;
   updateRows();
@@ -227,7 +237,8 @@ function render(res) {
   } else if (alarming) {
     info.push(`Changed ${ago(st.alarmAt)} after ${st.checks} check${st.checks === 1 ? "" : "s"}. Dismiss to stop the sound; your settings are kept.`);
   }
-  $("info").textContent = info.join(" · ");
+  $("infoText").textContent = info.join(" · ") + (running ? " ·" : "");
+  $("refreshNow").hidden = !running;
   if (st.lastError && st.status !== "alarm") showError(st.lastError);
   else if (running) showError("");
 
@@ -285,23 +296,49 @@ async function pick(row) {
   else window.close();
 }
 
-async function test(row) {
-  const selector = row.input.value.trim();
-  row.preview.hidden = true;
-  if (!selector) {
-    row.result.textContent = "Enter a selector first.";
-    return;
+// Live preview: what each row's selector matches right now. All rows are read
+// in one pass. A response is applied to a row only if the row hasn't been
+// edited since the request was sent.
+let pageReadable = true;
+async function previewRows(list) {
+  if (!pageReadable) return;
+  const targets = list.filter((r) => rows.includes(r));
+  const sent = [];
+  for (const row of targets) {
+    const selector = row.input.value.trim();
+    if (!selector) {
+      showPreview(row, null);
+      continue;
+    }
+    sent.push({ row, selector, seq: row.seq });
   }
-  row.result.textContent = "Testing…";
-  const r = await send({ type: "test", selector });
-  if (r?.error) {
-    row.result.textContent = r.error;
-  } else if (!r?.found) {
-    row.result.textContent = "No matching element on this page.";
+  if (!sent.length) return;
+  const res = await send({ type: "preview", selectors: sent.map((x) => x.selector) }).catch(() => null);
+  if (!res?.results) return; // page not readable right now (e.g. reloading): keep what's shown
+  sent.forEach((x, i) => {
+    if (x.row.seq === x.seq && rows.includes(x.row)) showPreview(x.row, res.results[i] ?? null);
+  });
+}
+
+function showPreview(row, r) {
+  row.root.classList.remove("pending");
+  row.result.classList.toggle("found", !!r?.found);
+  row.preview.hidden = !r?.found;
+  // Short text: it shares the header line with the label; the tooltip has the full version.
+  if (!r) {
+    row.result.textContent = row.result.title = "";
+  } else if (r.error) {
+    // Often just a half-typed selector, so keep it low-key.
+    row.result.textContent = r.error.startsWith("Invalid selector") ? "Not a valid selector (yet)" : r.error;
+    row.result.title = r.error;
+  } else if (!r.found) {
+    row.result.textContent = "No match on this page";
+    row.result.title = "No element on this page matches this selector.";
   } else {
-    row.result.textContent = `${r.count} element${r.count === 1 ? "" : "s"} matched, ${r.text.length} chars.`;
-    row.preview.hidden = false;
-    row.preview.textContent = r.text.slice(0, 600) + (r.text.length > 600 ? "…" : "") || "(no text)";
+    row.result.textContent = `✓ ${r.count} match${r.count === 1 ? "" : "es"} · ${r.text.length} chars`;
+    row.result.title = `${r.count} element${r.count === 1 ? "" : "s"} matched, ${r.text.length} characters of text`;
+    row.preview.textContent = r.text || "(no text)";
+    row.preview.title = r.text.slice(0, 2000);
   }
 }
 
@@ -337,6 +374,7 @@ async function init() {
 
   const url = tab?.url ?? "";
   if (!/^(https?|file):/i.test(url)) {
+    pageReadable = false;
     $("unsupported").hidden = false;
     $("unsupported").textContent = "This page can't be watched. Open a regular website (http/https) and try again.";
     $("form").hidden = true;
@@ -359,6 +397,18 @@ async function init() {
   $("unit").addEventListener("change", saveConfig);
   $("checkDelay").addEventListener("input", saveConfig);
   $("go").addEventListener("click", go);
+  $("refreshNow").addEventListener("click", async () => {
+    const link = $("refreshNow");
+    link.disabled = true;
+    const r = await send({ type: "refreshNow" });
+    link.textContent = r?.busy ? "Checking, try again in a moment" : r?.ok ? "Refreshing…" : "Refresh now";
+    if (r?.error) showError(r.error);
+    setTimeout(() => {
+      link.disabled = false;
+      link.textContent = "Refresh now";
+    }, r?.ok ? 3000 : 1500);
+    await refresh();
+  });
   $("stop").addEventListener("click", async () => {
     await send({ type: "stop" });
     await refresh();
@@ -369,7 +419,12 @@ async function init() {
   });
 
   await refresh();
-  setInterval(refresh, 1000);
+  let tick = 0;
+  setInterval(() => {
+    refresh();
+    // Keep previews current while the popup is open (the page may change).
+    if (++tick % 3 === 0 && !rows.some((r) => r.timer)) previewRows(rows);
+  }, 1000);
 }
 
 init();

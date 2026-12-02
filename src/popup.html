@@ -36,6 +36,7 @@
       <div class="watch">
         <div class="watch-head">
           <label class="watch-label">Element to watch</label>
+          <span class="test-result muted small" aria-live="polite"></span>
           <span class="tag" hidden>Changed</span>
           <button type="button" class="icon remove" title="Remove this element" aria-label="Remove this element">×</button>
         </div>
@@ -43,24 +44,9 @@
           <input class="sel" type="text" placeholder="CSS selector, e.g. #price" spellcheck="false" autocomplete="off">
           <button type="button" class="pick" title="Click an element on the page">Pick</button>
         </div>
-        <div class="row small">
-          <button type="button" class="link test">Test selector</button>
-          <span class="test-result muted"></span>
-        </div>
         <div class="preview" hidden></div>
       </div>
     </template>
-
-    <label for="interval">Refresh every</label>
-    <div class="row">
-      <input id="interval" type="number" min="1" step="1" value="60">
-      <select id="unit">
-        <option value="1">seconds</option>
-        <option value="60">minutes</option>
-        <option value="3600">hours</option>
-      </select>
-    </div>
-    <div id="intervalHint" class="muted small">Minimum 15 seconds.</div>
 
     <details id="advanced">
       <summary>Advanced</summary>
@@ -75,11 +61,18 @@
     <div id="error" class="error" hidden></div>
 
     <div class="actions">
+      <label for="interval" class="interval-label">Refresh every</label>
+      <input id="interval" type="number" min="1" step="1" value="60" title="Minimum 15 seconds">
+      <select id="unit" aria-label="Refresh interval unit">
+        <option value="1">seconds</option>
+        <option value="60">minutes</option>
+        <option value="3600">hours</option>
+      </select>
       <button id="go" type="button" class="primary">Go</button>
       <button id="stop" type="button" class="danger" hidden>Stop</button>
     </div>
 
-    <div id="info" class="muted small"></div>
+    <div id="info" class="muted small"><span id="infoText"></span> <button id="refreshNow" type="button" class="link" hidden>Refresh now</button></div>
   </main>
 
   <section id="others" hidden>
